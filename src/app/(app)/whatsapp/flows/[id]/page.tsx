@@ -51,6 +51,8 @@ import { guardPage } from "@/lib/errors/page-guard";
 import { captureError } from "@/lib/errors/capture";
 import { countNewListMembers } from "@/lib/whatsapp/flow-runner";
 import { AutoStartPanel } from "./auto-start-panel";
+import { TrackingPanel } from "./tracking-panel";
+import { flowTracking } from "@/lib/whatsapp/automation-report";
 import { StartForLists } from "./start-for-lists";
 import { AddStep, ExistingStep, type StepEditorLists } from "./step-editor";
 
@@ -199,6 +201,8 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
     });
   }
 
+  const tracking = await soft("tracking", null, () => flowTracking(flow.id, 7));
+
   const steps: FlowStep[] = stepRows.map((row) => ({
     id: row.id,
     position: row.position,
@@ -280,6 +284,8 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
                 .join(" + ")}. At most this, since not everybody reaches every step, and free inside an open reply window. Multiply by the number of people to estimate a start.`}
         </p>
       </div>
+
+      {tracking && <TrackingPanel tracking={tracking} isActive={flow.isActive} />}
 
       <FlowControls flowId={flow.id} isActive={flow.isActive} liveRuns={liveRuns.length} />
 

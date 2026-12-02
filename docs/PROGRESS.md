@@ -9289,3 +9289,8 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Student form link preview (2026-11-28)
 - `/f/<token>` now has its own title ("Fill up your application details") and description, so the WhatsApp/SMS link preview no longer shows the app-wide "AFD India CRM — leads, admissions and fees" text. Organisation name comes from settings; no student name in the preview; noindex is inherited.
 - WhatsApp caches previews per link, so links already sent keep the old text; new links show the new one.
+
+## Is the automation sending? — tracking on the automation and the list (2026-12-02)
+- Automation page: "Is it sending? · last 7 days" panel — a plain verdict (working / off / nothing sent / failing), sent, delivered, read, did-not-get-through, cost, last message time, and the top failure reasons (Meta refused at send time + accepted-but-undelivered). `flowTracking()` in `lib/whatsapp/automation-report.ts`.
+- Automations list: Sent / Not delivered / Cost columns for the last 7 days.
+- Both load soft: if the numbers cannot be read the page still opens.
