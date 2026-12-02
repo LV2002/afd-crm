@@ -123,3 +123,77 @@ export async function automationReport(days: number, now: Date = new Date()): Pr
 
   return { totals, rows, days: dayList };
 }
+
+/** One automation's recent record: what went out, what happened to it, why anything failed, what it cost. */
+export interface FlowTracking {
+  days: number;
+  sent: number;
+  delivered: number;
+  read: number;
+  /** Meta refused it when we tried to send (never left). */
+  refused: number;
+  /** Meta accepted it but could not deliver it. */
+  notDelivered: number;
+  billable: number;
+  /** Ten-thousandths of a rupee. */
+  cost: number;
+  lastSentAt: string | null;
+  /** The most common reasons, worst first, from both kinds of failure. */
+  reasons: Array<{ reason: string; count: number }>;
+}
+
+export async function flowTracking(flowId: string, days = 7, now: Date = new Date()): Promise<FlowTracking> {
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+
+  const [counts] = [
+    ...(await db.execute<{
+      sent: number; delivered: number; read: number; refused: number; not_delivered: number; last_sent: string | null;
+    }>(sql`
+      select
+        count(*) filter (where e.kind = 'sent')::int as sent,
+        count(*) filter (where e.kind = 'delivered')::int as delivered,
+        count(*) filter (where e.kind = 'read')::int as read,
+        count(*) filter (where e.kind = 'failed')::int as refused,
+        count(*) filter (where e.kind = 'delivery_failed')::int as not_delivered,
+        max(e.created_at) filter (where e.kind = 'sent') as last_sent
+      from whatsapp_flow_run_events e
+      join whatsapp_flow_runs r on r.id = e.run_id
+      where r.flow_id = ${flowId}::uuid
+        and e.created_at >= ${since}::timestamptz
+        and e.kind in ('sent', 'delivered', 'read', 'failed', 'delivery_failed')`)),
+  ];
+
+  const [spend] = [
+    ...(await db.execute<{ billable: number; cost: number }>(sql`
+      select count(*) filter (where billable)::int as billable,
+             coalesce(sum(amount_ten_thousandths), 0)::bigint::int as cost
+      from whatsapp_spend
+      where flow_id = ${flowId}::uuid and occurred_at >= ${since}::timestamptz`)),
+  ];
+
+  const reasons = [
+    ...(await db.execute<{ reason: string; count: number }>(sql`
+      select coalesce(nullif(trim(e.detail), ''), 'No reason given') as reason, count(*)::int as count
+      from whatsapp_flow_run_events e
+      join whatsapp_flow_runs r on r.id = e.run_id
+      where r.flow_id = ${flowId}::uuid
+        and e.created_at >= ${since}::timestamptz
+        and e.kind in ('failed', 'delivery_failed')
+      group by 1
+      order by count desc
+      limit 5`)),
+  ];
+
+  return {
+    days,
+    sent: counts?.sent ?? 0,
+    delivered: counts?.delivered ?? 0,
+    read: counts?.read ?? 0,
+    refused: counts?.refused ?? 0,
+    notDelivered: counts?.not_delivered ?? 0,
+    billable: spend?.billable ?? 0,
+    cost: spend?.cost ?? 0,
+    lastSentAt: counts?.last_sent ? new Date(counts.last_sent).toISOString() : null,
+    reasons,
+  };
+}

@@ -18,6 +18,8 @@ import { db } from "@/lib/db/client";
 import { contactLists, whatsappFlowRuns, whatsappFlowSteps, whatsappFlows } from "@/lib/db/schema";
 import { describeConditions } from "@/lib/rules/describe-rule";
 import { createClient } from "@/lib/supabase/server";
+import { automationReport } from "@/lib/whatsapp/automation-report";
+import { formatTotal } from "@/lib/whatsapp/pricing";
 import { STARTER_FLOWS } from "@/lib/whatsapp/starter-flows";
 
 import { guardPage } from "@/lib/errors/page-guard";
@@ -69,6 +71,12 @@ async function renderFlowsPage() {
     .from(whatsappFlows)
     .where(isNull(whatsappFlows.deletedAt))
     .orderBy(asc(whatsappFlows.name));
+
+  // What each one sent, and what it cost, over the last week. The page still
+  // opens if this cannot be read.
+  const tracked = new Map(
+    (await automationReport(7).catch(() => null))?.rows.map((row) => [row.flowId, row] as const) ?? [],
+  );
 
   // Names of the databases the "when somebody is added" automations watch.
   const watchedIds = [
@@ -137,6 +145,9 @@ async function renderFlowsPage() {
               <TableHead>Steps</TableHead>
               <TableHead>People in it</TableHead>
               <TableHead>Started (7 days)</TableHead>
+              <TableHead>Sent (7 days)</TableHead>
+              <TableHead>Not delivered</TableHead>
+              <TableHead>Cost (7 days)</TableHead>
               <TableHead>On</TableHead>
             </TableRow>
           </TableHeader>
@@ -171,6 +182,11 @@ async function renderFlowsPage() {
                 <TableCell>{Number(flow.steps)}</TableCell>
                 <TableCell>{Number(flow.live)}</TableCell>
                 <TableCell>{Number(flow.started7)}</TableCell>
+                <TableCell>{tracked.get(flow.id)?.sent ?? 0}</TableCell>
+                <TableCell className={(tracked.get(flow.id)?.failed ?? 0) > 0 ? "font-medium text-destructive" : ""}>
+                  {tracked.get(flow.id)?.failed ?? 0}
+                </TableCell>
+                <TableCell>{formatTotal(tracked.get(flow.id)?.cost ?? 0)}</TableCell>
                 <TableCell>
                   <Badge variant={flow.isActive ? "default" : "secondary"}>
                     {flow.isActive ? "On" : "Off"}

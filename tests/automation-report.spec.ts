@@ -8,7 +8,7 @@ if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set.");
 
 const { db } = await import("../src/lib/db/client");
 const { contacts, whatsappFlowRunEvents, whatsappFlowRuns, whatsappFlows, whatsappSpend } = await import("../src/lib/db/schema");
-const { automationReport } = await import("../src/lib/whatsapp/automation-report");
+const { automationReport, flowTracking } = await import("../src/lib/whatsapp/automation-report");
 
 const MARK = "AutoReportTest";
 let flowId: string;
@@ -52,5 +52,14 @@ describe("the automation report", () => {
     const again = await automationReport(7);
     expect(again.rows.find((r) => r.flowId === idle.id)).toMatchObject({ sent: 0, cost: 0 });
     await db.delete(whatsappFlows).where(eq(whatsappFlows.id, idle.id));
+  });
+
+  it("gives one automation's tracking: sent, delivered, failures with reasons, and cost", async () => {
+    const t = await flowTracking(flowId, 7);
+    expect(t).toMatchObject({ sent: 2, delivered: 1, read: 1, notDelivered: 1, refused: 0, billable: 2, cost: 1150 + 8631 });
+    expect(t.reasons).toEqual([{ reason: "Error 131042", count: 1 }]);
+    expect(t.lastSentAt).not.toBeNull();
+    const none = await flowTracking("00000000-0000-0000-0000-000000000000", 7);
+    expect(none).toMatchObject({ sent: 0, cost: 0, lastSentAt: null, reasons: [] });
   });
 });
