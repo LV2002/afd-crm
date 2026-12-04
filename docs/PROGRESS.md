@@ -9294,3 +9294,9 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 - Automation page: "Is it sending? · last 7 days" panel — a plain verdict (working / off / nothing sent / failing), sent, delivered, read, did-not-get-through, cost, last message time, and the top failure reasons (Meta refused at send time + accepted-but-undelivered). `flowTracking()` in `lib/whatsapp/automation-report.ts`.
 - Automations list: Sent / Not delivered / Cost columns for the last 7 days.
 - Both load soft: if the numbers cannot be read the page still opens.
+
+## Profile-form databases + database dropdown (2026-12-04)
+- Database page and Database → Lists use a searchable dropdown (with counts) instead of a row of buttons; the Lists page edits one list at a time.
+- Submitting a student profile form puts the student, parents and art teacher on the right databases: Students · <batch> and Parents · <batch> (active students in that batch only, created automatically) and the art teachers list (marked on the list). See DECISIONS 2026-12-04.
+- Migration 0155; `lib/contacts/profile-sync.ts`; `/api/cron/profile-contacts` in the hourly tier; "Fill the databases now" on Database → Lists.
+- Stubbed/not done: a student who has no batch yet is only added once one is assigned (next hourly sync); parents are not ticked as agreed to WhatsApp by default.

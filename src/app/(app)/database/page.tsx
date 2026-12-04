@@ -7,6 +7,7 @@ import { resolveFieldOptions } from "@/lib/fields/resolve-field-options";
 import { maskPhone } from "@/lib/leads/mask-phone";
 import { createClient } from "@/lib/supabase/server";
 
+import { ListPicker } from "./list-picker";
 import { ContactsTable, type ContactRow } from "./contacts-table";
 
 export const dynamic = "force-dynamic";
@@ -125,22 +126,15 @@ export default async function DatabasePage({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-2 text-sm">
-        <Link
-          href={href({ ...base, list: "" })}
-          className={`rounded-full border px-3 py-1 ${listFilter === "" ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent/50"}`}
-        >
-          Everyone
-        </Link>
-        {lists.map((l) => (
-          <Link
-            key={l.id}
-            href={href({ ...base, list: l.id })}
-            className={`rounded-full border px-3 py-1 ${listFilter === l.id ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent/50"}`}
-          >
-            {l.name} <span className="opacity-70">({countByList.get(l.id)})</span>
-          </Link>
-        ))}
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-muted-foreground">Database</span>
+        <ListPicker
+          options={lists.map((l) => ({ value: l.id, label: `${l.name} (${countByList.get(l.id) ?? 0})` }))}
+          current={listFilter}
+          basePath="/database"
+          params={{ q: one("q"), status, size: size === PAGE_SIZES[0] ? undefined : size }}
+          allLabel="Everyone"
+        />
         {lists.length === 0 && (
           <span className="text-muted-foreground">
             No lists yet.{" "}
