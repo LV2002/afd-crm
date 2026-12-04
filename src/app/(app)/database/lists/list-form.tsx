@@ -20,6 +20,8 @@ export interface ListValues {
   centerId: string;
   useForAds: boolean;
   useForWhatsapp: boolean;
+  /** What fills it by itself from profile forms. Empty for an ordinary list. */
+  autoRole?: "" | "students" | "parents" | "art_teachers";
 }
 
 export function ListForm({
@@ -69,6 +71,23 @@ export function ListForm({
           <Input name="description" defaultValue={values.description} disabled={!canManage} placeholder="e.g. 12th-class aptitude test, 180 students" />
         </Field>
       </div>
+
+      {values.autoRole === "students" || values.autoRole === "parents" ? (
+        <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+          Filled in automatically from student profile forms: the <strong>{values.autoRole}</strong> of one batch, active
+          students only. People come off when the student leaves the batch. Please don&rsquo;t add people to it by hand.
+        </p>
+      ) : (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="autoRole" value="art_teachers" defaultChecked={values.autoRole === "art_teachers"} disabled={!canManage} className="mt-1" />
+          <span>
+            This is the <strong>art teachers</strong> list
+            <span className="block text-muted-foreground">
+              Any art teacher a student puts on their profile form is added here automatically. Only one list can be this.
+            </span>
+          </span>
+        </label>
+      )}
 
       <div className="flex flex-col gap-2 text-sm">
         <label className="flex items-center gap-2">

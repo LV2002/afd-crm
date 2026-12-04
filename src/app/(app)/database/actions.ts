@@ -9,6 +9,7 @@ import { contactFields, splitContactValues } from "@/lib/contacts/fields";
 import { parseContactForm } from "@/lib/contacts/form";
 import { leadStateFor } from "@/lib/contacts/lead-matches";
 import { promoteContact, type PromoteResult } from "@/lib/contacts/promote";
+import { markAllProfilesUnsynced, syncAllProfileContacts } from "@/lib/contacts/profile-sync";
 import { saveContact } from "@/lib/contacts/save";
 import { db } from "@/lib/db/client";
 import { contactLists, contacts } from "@/lib/db/schema";
@@ -58,6 +59,8 @@ function readList(formData: FormData) {
     centerId: String(formData.get("centerId") ?? "").trim() || null,
     useForAds: formData.get("useForAds") === "on",
     useForWhatsapp: formData.get("useForWhatsapp") === "on",
+    /** Only "art teachers" can be chosen by hand; students and parents lists are made by the system, per batch. */
+    artTeachers: formData.get("autoRole") === "art_teachers",
   };
 }
 
@@ -67,6 +70,10 @@ export async function createList(_prev: DatabaseFormState, formData: FormData): 
 
   const list = readList(formData);
   if (!list.name) return { error: "Give the list a name." };
+  if (list.artTeachers) {
+    const taken = await artTeachersList();
+    if (taken) return { error: `“${taken.name}” is already the art teachers list. Only one list can be.` };
+  }
 
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -78,6 +85,7 @@ export async function createList(_prev: DatabaseFormState, formData: FormData): 
       center_id: list.centerId,
       use_for_ads: list.useForAds,
       use_for_whatsapp: list.useForWhatsapp,
+      auto_role: list.artTeachers ? "art_teachers" : null,
       created_by: user.id,
     })
     .select("id")
@@ -106,6 +114,19 @@ export async function updateList(_prev: DatabaseFormState, formData: FormData): 
   const list = readList(formData);
   if (!list.name) return { error: "Give the list a name." };
 
+  // A students/parents list belongs to its batch and keeps that; the form does not offer the choice.
+  const [current] = await db
+    .select({ autoRole: contactLists.autoRole })
+    .from(contactLists)
+    .where(eq(contactLists.id, id));
+  if (!current) return { error: "That list no longer exists." };
+  const systemList = current.autoRole === "students" || current.autoRole === "parents";
+  const autoRole = systemList ? current.autoRole : list.artTeachers ? "art_teachers" : null;
+  if (autoRole === "art_teachers" && current.autoRole !== "art_teachers") {
+    const taken = await artTeachersList();
+    if (taken && taken.id !== id) return { error: `“${taken.name}” is already the art teachers list. Untick it there first.` };
+  }
+
   const supabase = await createClient();
   const { error } = await supabase
     .from("contact_lists")
@@ -116,6 +137,7 @@ export async function updateList(_prev: DatabaseFormState, formData: FormData): 
       center_id: list.centerId,
       use_for_ads: list.useForAds,
       use_for_whatsapp: list.useForWhatsapp,
+      auto_role: autoRole,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id);
@@ -131,7 +153,50 @@ export async function updateList(_prev: DatabaseFormState, formData: FormData): 
     after: list,
   });
   revalidate();
+
+  // A list newly marked as the art teachers list: every form already submitted has a teacher on it.
+  if (autoRole === "art_teachers" && current.autoRole !== "art_teachers") {
+    await markAllProfilesUnsynced();
+    const done = await syncAllProfileContacts(20_000);
+    return { success: `Saved. ${done.added} art teacher${done.added === 1 ? "" : "s"} added from the forms already filled in${done.complete ? "." : "; the rest are added within the hour."}` };
+  }
   return { success: "Saved." };
+}
+
+async function artTeachersList(): Promise<{ id: string; name: string } | null> {
+  const [row] = await db
+    .select({ id: contactLists.id, name: contactLists.name })
+    .from(contactLists)
+    .where(and(eq(contactLists.autoRole, "art_teachers"), isNull(contactLists.archivedAt)));
+  return row ?? null;
+}
+
+/**
+ * "Fill the databases from the profile forms now": every submitted form is
+ * looked at again, the students, parents and art teachers go where they
+ * belong, and anybody who has left their batch comes off. The same thing the
+ * hourly job does, on demand and for everybody.
+ */
+export async function syncProfileDatabases(): Promise<DatabaseFormState> {
+  const user = await getCurrentUser();
+  if (!user || !can(user, "contact.manage")) return { error: "You don't have permission to do that." };
+
+  await markAllProfilesUnsynced();
+  const done = await syncAllProfileContacts(25_000);
+
+  const supabase = await createClient();
+  await writeAuditLog(supabase, {
+    actorId: user.id,
+    action: "contact_list.profile_sync",
+    entityType: "contact_lists",
+    entityId: user.id,
+    after: done,
+  });
+  revalidate();
+  const made = done.listsCreated > 0 ? ` ${done.listsCreated} new list${done.listsCreated === 1 ? "" : "s"} created.` : "";
+  return {
+    success: `Checked ${done.checked} filled-in form${done.checked === 1 ? "" : "s"}: ${done.added} added, ${done.removed} taken off.${made}${done.complete ? "" : " There are more; press it again."}`,
+  };
 }
 
 /**

@@ -13,6 +13,7 @@ import { GET as payrollReady } from "@/app/api/cron/payroll-ready/route";
 import { GET as outcomeReport } from "@/app/api/cron/outcome-report/route";
 import { GET as paymentReminders } from "@/app/api/cron/payment-reminders/route";
 import { GET as recomputeTemperature } from "@/app/api/cron/recompute-temperature/route";
+import { GET as profileContacts } from "@/app/api/cron/profile-contacts/route";
 import { GET as retargetingGoogle } from "@/app/api/cron/retargeting-sync/google/route";
 import { GET as retargetingMeta } from "@/app/api/cron/retargeting-sync/meta/route";
 import { GET as slaSweep } from "@/app/api/cron/sla-sweep/route";
@@ -110,6 +111,9 @@ export function hourlyJobs(request: Request): NightlyJob[] {
     // the ledger, each stage announced once. Hourly is soon enough to hear
     // "about to reach 20 lakh" the same morning.
     job("finance-thresholds", "Money approaching a mark", financeThresholds, 3000, request),
+    // Students, parents and art teachers from the profile forms, onto the batch databases.
+    // Only looks at leads that changed since they were last synced, so it is cheap when idle.
+    job("profile-contacts", "Profile-form databases", profileContacts, 5000, request),
     job("ad-spend-sync/meta", "Meta ad spend", adSpendMeta, 6000, request),
     // Lead status changes to Meta's CRM funnel. Each change is sent once, and
     // Meta only accepts events up to seven days old, so hourly is plenty.

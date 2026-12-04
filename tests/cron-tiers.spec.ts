@@ -52,13 +52,14 @@ describe("what belongs on which schedule", () => {
     ]);
   });
 
-  it("puts spend, audiences, bank matching and the money-mark check on the hourly tier", () => {
+  it("puts spend, audiences, bank matching, the money-mark check and the profile-form databases on the hourly tier", () => {
     expect(keysOf(hourlyJobs(request)).sort()).toEqual([
       "ad-spend-sync/google",
       "ad-spend-sync/meta",
       "bank-match",
       "finance-thresholds",
       "meta-events",
+      "profile-contacts",
       "retargeting-sync/google",
       "retargeting-sync/meta",
     ]);

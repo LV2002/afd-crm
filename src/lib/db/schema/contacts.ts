@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   jsonb,
@@ -12,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { idColumn, softDelete, timestamps } from "./_helpers";
+import { batches } from "./academics";
 import { profiles } from "./auth";
 import { leads } from "./leads";
 import { centers } from "./org";
@@ -45,6 +47,14 @@ export const contactLists = pgTable(
      * WhatsApp number gets restricted, and the institute has one.
      */
     useForWhatsapp: boolean("use_for_whatsapp").notNull().default(false),
+    /**
+     * What fills this list by itself from student profile forms: the students
+     * of one batch, the parents of one batch, or the single art-teachers list.
+     * Null for an ordinary list somebody fills by hand or by import.
+     */
+    autoRole: text("auto_role"),
+    /** The batch an automatic students/parents list belongs to. */
+    batchId: uuid("batch_id").references((): AnyPgColumn => batches.id, { onDelete: "set null" }),
     createdBy: uuid("created_by").references(() => profiles.id, { onDelete: "set null" }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     ...timestamps(),
@@ -104,6 +114,8 @@ export const contactListMembers = pgTable(
       .references(() => contactLists.id, { onDelete: "cascade" }),
     addedBy: uuid("added_by").references(() => profiles.id, { onDelete: "set null" }),
     addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The lead whose profile form put them here, so they can be taken off again when that student leaves. */
+    sourceLeadId: uuid("source_lead_id").references((): AnyPgColumn => leads.id, { onDelete: "set null" }),
   },
   (t) => [primaryKey({ columns: [t.contactId, t.listId] }), index("contact_members_list_idx").on(t.listId)],
 );
