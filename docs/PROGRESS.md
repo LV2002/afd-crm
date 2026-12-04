@@ -9300,3 +9300,9 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 - Submitting a student profile form puts the student, parents and art teacher on the right databases: Students · <batch> and Parents · <batch> (active students in that batch only, created automatically) and the art teachers list (marked on the list). See DECISIONS 2026-12-04.
 - Migration 0155; `lib/contacts/profile-sync.ts`; `/api/cron/profile-contacts` in the hourly tier; "Fill the databases now" on Database → Lists.
 - Stubbed/not done: a student who has no batch yet is only added once one is assigned (next hourly sync); parents are not ticked as agreed to WhatsApp by default.
+
+## One message per number (2026-12-04)
+- `whatsapp_template_sends` ledger + `lib/whatsapp/repeat-guard.ts`; broadcasts (composer count, creation, and again in the sweep) and automations (both lead and database paths) skip a number that already had the template within the repeat window, from any list, lead, broadcast or automation. Skips are shown with the reason; automations carry on to the next step.
+- Chats → Auto replies & rules: "Don't send a number the same template again within N days" (default 90, 0 = off). Broadcast composer: "Send it again even to people who already got it".
+- Migration 0156 (idempotent; backfills from past broadcasts and the chat history). Stacked on the profile-form-databases branch (#184) because both add migrations.
+- Not covered: sends that are not template messages (free-form replies inside a conversation are free and are not deduped), and a person's own manual template send is recorded but not blocked.

@@ -70,10 +70,14 @@ export async function saveChatRules(_prev: AutoReplyState, formData: FormData): 
   if (!Number.isInteger(escalateMinutes) || escalateMinutes < alertMinutes || escalateMinutes > 4320) {
     return { error: "The second reminder must come after the first." };
   }
+  const repeatWindowDays = Number(formData.get("repeatWindowDays"));
+  if (!Number.isInteger(repeatWindowDays) || repeatWindowDays < 0 || repeatWindowDays > 3650) {
+    return { error: "Use a whole number of days for the repeat check, 0 to 3650 (0 switches it off)." };
+  }
 
   await db
     .update(whatsappChatRules)
-    .set({ alertEnabled, autoAssignUnowned, aiSuggestEnabled, alertMinutes, escalateMinutes, updatedAt: new Date(), updatedBy: user.id })
+    .set({ alertEnabled, autoAssignUnowned, aiSuggestEnabled, alertMinutes, escalateMinutes, repeatWindowDays, updatedAt: new Date(), updatedBy: user.id })
     .where(eq(whatsappChatRules.id, "default"));
 
   const supabase = await createClient();
@@ -82,7 +86,7 @@ export async function saveChatRules(_prev: AutoReplyState, formData: FormData): 
     action: "whatsapp.chat_rules_update",
     entityType: "whatsapp_chat_rules",
     entityId: null,
-    after: { alertEnabled, alertMinutes, escalateMinutes, autoAssignUnowned, aiSuggestEnabled },
+    after: { alertEnabled, alertMinutes, escalateMinutes, autoAssignUnowned, aiSuggestEnabled, repeatWindowDays },
   });
   revalidatePath("/whatsapp/auto-replies");
   return { success: "Saved." };

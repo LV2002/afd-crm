@@ -11,6 +11,7 @@ import { getIntegrationCredentials } from "@/lib/integrations/credentials";
 import { normalizePhone } from "@/lib/identity/normalize-phone";
 import { advanceRuns } from "@/lib/whatsapp/flow-runner";
 import { downloadPendingMedia } from "@/lib/whatsapp/inbound-media";
+import { alreadyReceived, describeWhen, recordTemplateSend, repeatWindowDays } from "@/lib/whatsapp/repeat-guard";
 import { suppressedAmong } from "@/lib/whatsapp/opt-out";
 import { sendTemplateMessage } from "@/lib/integrations/whatsapp/client";
 
@@ -105,6 +106,7 @@ async function run(request: Request) {
       templateName: whatsappBroadcasts.templateName,
       templateLanguage: whatsappBroadcasts.templateLanguage,
       templateNameB: whatsappBroadcasts.templateNameB,
+      allowRepeat: whatsappBroadcasts.allowRepeat,
       templateLanguageB: whatsappBroadcasts.templateLanguageB,
       variant: whatsappBroadcastRecipients.variant,
       bodyParam: whatsappBroadcasts.bodyParam,
@@ -143,6 +145,33 @@ async function run(request: Request) {
     db,
     rows.map((row) => row.phone),
   );
+
+  // One message per number, checked again here for the same reason: the audience was frozen when the
+  // broadcast was made, and since then the same number may have had this template from another
+  // broadcast, an automation, or another list. Grouped per broadcast so two campaigns with different
+  // templates never count as repeats of each other.
+  const repeatWindow = await repeatWindowDays();
+  const gotByBroadcast = new Map<string, Map<string, Date>>();
+  if (repeatWindow > 0) {
+    const byBroadcast = new Map<string, typeof rows>();
+    for (const row of rows) {
+      if (row.allowRepeat) continue;
+      byBroadcast.set(row.broadcastId, [...(byBroadcast.get(row.broadcastId) ?? []), row]);
+    }
+    for (const [broadcastId, group] of byBroadcast) {
+      gotByBroadcast.set(
+        broadcastId,
+        await alreadyReceived(
+          group.map((row) => row.phone),
+          [group[0].templateName, group[0].templateNameB].filter((n): n is string => Boolean(n)),
+          { days: repeatWindow },
+        ),
+      );
+    }
+  }
+  // Numbers sent to earlier in this same batch, so two queued rows for one number in different
+  // broadcasts cannot both go out before the ledger is read again.
+  const sentThisBatch = new Set<string>();
 
   // Database contacts are re-checked too: one whose list no longer carries
   // consent, or who has been marked do-not-contact, must not be sent to at all.
@@ -188,6 +217,27 @@ async function run(request: Request) {
         continue;
       }
 
+      const sendingTemplate = row.variant === "b" && row.templateNameB ? row.templateNameB : row.templateName;
+      const phoneKey = normalizePhone(row.phone) ?? row.phone;
+      const earlier = gotByBroadcast.get(row.broadcastId)?.get(phoneKey);
+      if (!row.allowRepeat && (earlier || sentThisBatch.has(`${phoneKey}|${row.templateName}`))) {
+        // Not a failure either: the number already has this message, and sending it again
+        // would cost money for nothing. Same handling as an opt-out.
+        await db
+          .update(whatsappBroadcastRecipients)
+          .set({
+            status: "failed",
+            errorMessage: `Skipped: this number already received this message${earlier ? ` on ${describeWhen(earlier)}` : " from another broadcast just now"}.`,
+          })
+          .where(eq(whatsappBroadcastRecipients.id, row.recipientId));
+        await db
+          .update(whatsappBroadcasts)
+          .set({ failedCount: sql`${whatsappBroadcasts.failedCount} + 1` })
+          .where(eq(whatsappBroadcasts.id, row.broadcastId));
+        suppressedCount += 1;
+        continue;
+      }
+
       // One institute number, so a lead with no counsellor is no longer a
       // reason a broadcast can't reach them.
       if (!phoneNumberId)
@@ -219,6 +269,8 @@ async function run(request: Request) {
           : undefined,
       );
 
+      await recordTemplateSend({ phone: row.phone, templateName: sendingTemplate, source: "broadcast", sourceId: row.broadcastId, waMessageId });
+      sentThisBatch.add(`${phoneKey}|${row.templateName}`);
       await db
         .update(whatsappBroadcastRecipients)
         .set({ status: "sent", waMessageId, sentAt: new Date() })

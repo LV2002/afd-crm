@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -76,6 +77,8 @@ export const whatsappBroadcasts = pgTable("whatsapp_broadcasts", {
   templateLanguage: text("template_language").notNull().default("en_US"),
   /** A/B test: a second template. Half the audience (chosen at random when it was snapshotted) gets this one. */
   templateNameB: text("template_name_b"),
+  /** Sent on purpose to people who already had this template: the one-message-per-number check is off for it. */
+  allowRepeat: boolean("allow_repeat").notNull().default(false),
   templateLanguageB: text("template_language_b"),
   /**
    * The old single value for `{{1}}`, used for the whole audience. Kept

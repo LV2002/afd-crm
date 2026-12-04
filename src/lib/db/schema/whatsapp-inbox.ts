@@ -127,6 +127,11 @@ export const whatsappChatRules = pgTable("whatsapp_chat_rules", {
   autoAssignUnowned: boolean("auto_assign_unowned").notNull().default(false),
   /** Lets staff ask Gemini for a draft reply. Off by default: it sends a conversation's recent messages to Google. */
   aiSuggestEnabled: boolean("ai_suggest_enabled").notNull().default(false),
+  /**
+   * A number that has had a template is not sent the same template again for this many days,
+   * whichever broadcast, automation or database it comes through. 0 turns the check off.
+   */
+  repeatWindowDays: integer("repeat_window_days").notNull().default(90),
   updatedAt: timestamp("updated_at", { withTimezone: true }),
   updatedBy: uuid("updated_by").references(() => profiles.id, { onDelete: "set null" }),
 });
@@ -185,4 +190,28 @@ export const whatsappSpend = pgTable(
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("whatsapp_spend_message_uq").on(t.waMessageId), index("whatsapp_spend_occurred_idx").on(t.occurredAt)],
+);
+
+/**
+ * Every template message sent, by number and template — the memory behind "never pay to send
+ * the same message to the same number twice". Written when a broadcast, an automation or a
+ * person sends one; read before a broadcast or automation sends. Append-only.
+ */
+export const whatsappTemplateSends = pgTable(
+  "whatsapp_template_sends",
+  {
+    id: idColumn(),
+    /** E.164, so the same person is the same row whichever record the number came from. */
+    phone: text("phone").notNull(),
+    templateName: text("template_name").notNull(),
+    /** broadcast | automation | manual */
+    source: text("source").notNull(),
+    sourceId: uuid("source_id"),
+    waMessageId: text("wa_message_id"),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("whatsapp_template_sends_lookup_idx").on(t.phone, t.templateName, t.sentAt.desc()),
+    uniqueIndex("whatsapp_template_sends_message_uq").on(t.waMessageId).where(sql`wa_message_id is not null`),
+  ],
 );

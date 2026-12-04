@@ -50,6 +50,7 @@ export default async function AutoRepliesPage() {
         autoAssignUnowned={rules?.autoAssignUnowned ?? false}
         aiSuggestEnabled={rules?.aiSuggestEnabled ?? false}
         aiConfigured={Boolean(process.env.GEMINI_API_KEY)}
+        repeatWindowDays={rules?.repeatWindowDays ?? 90}
       />
     </div>
   );

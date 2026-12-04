@@ -128,6 +128,8 @@ export const DATA_TABLES = [
   // The tap log for tracked links, and what Meta billed per message.
   "whatsapp_link_clicks",
   "whatsapp_spend",
+  // Every template message sent, by number: the memory behind "never send the same message to a number twice".
+  "whatsapp_template_sends",
   // Status changes already reported to Meta; go with the leads they describe.
   "meta_capi_events",
   // Each database's own audience and who was sent to it; the lists themselves

@@ -20,7 +20,7 @@ const { db } = await import("../src/lib/db/client");
 const { describeDeliveryError } = await import("../src/lib/whatsapp/delivery-errors");
 const {
   contactListMembers, contactLists, contacts, leadIdentifiers, leads,
-  whatsappFlowRunEvents, whatsappFlowRuns, whatsappFlowSteps, whatsappFlows, whatsappSuppressions,
+  whatsappFlowRunEvents, whatsappFlowRuns, whatsappFlowSteps, whatsappFlows, whatsappSuppressions, whatsappTemplateSends,
 } = await import("../src/lib/db/schema");
 const { setIntegrationCredential, deleteIntegrationCredential } = await import("../src/lib/integrations/credentials");
 
@@ -49,6 +49,8 @@ async function addContact(name: string, phone: string) {
 }
 
 beforeAll(async () => {
+  // The one-message-per-number ledger remembers what an earlier run sent to these fixed numbers.
+  await db.delete(whatsappTemplateSends);
   await sweep();
   await setIntegrationCredential("whatsapp", "access_token", "t");
   await setIntegrationCredential("whatsapp", "phone_number_id", "123");

@@ -42,6 +42,7 @@ const {
   whatsappFlows,
   whatsappMessages,
   whatsappSuppressions,
+  whatsappTemplateSends,
 } = await import("../src/lib/db/schema");
 const { setIntegrationCredential, deleteIntegrationCredential } = await import(
   "../src/lib/integrations/credentials"
@@ -133,6 +134,8 @@ async function runRow(runId: string) {
 }
 
 beforeAll(async () => {
+  // The one-message-per-number ledger remembers what an earlier run sent to these fixed numbers.
+  await db.delete(whatsappTemplateSends);
   await cleanup();
   await setIntegrationCredential("whatsapp", "access_token", "fake-access-token");
   await setIntegrationCredential("whatsapp", "phone_number_id", `${MARKER}-phone`);
