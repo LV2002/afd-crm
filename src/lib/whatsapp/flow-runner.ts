@@ -55,6 +55,7 @@ import {
 import { resolveMergeValues } from "./merge-values";
 import { parseParamSources, resolveParams } from "./personalise";
 import { suppressedAmong } from "./opt-out";
+import { alreadyReceived, describeWhen, recordTemplateSend } from "./repeat-guard";
 
 /**
  * The part of automation flows that actually does things.
@@ -260,12 +261,12 @@ async function stepsFor(flowId: string): Promise<FlowStep[]> {
  */
 async function sendStep(
   step: FlowStep,
-  subject: { leadId: string | null; contactId: string | null },
-): Promise<{ ok: true; waMessageId: string } | { ok: false; reason: string; fatal: boolean }> {
+  subject: { leadId: string | null; contactId: string | null; flowId: string },
+): Promise<{ ok: true; waMessageId: string } | { ok: false; reason: string; fatal: boolean; skipped?: boolean }> {
   const config = step.config as Partial<SendTemplateConfig>;
   if (!config.templateName) return { ok: false, reason: "No template on this step.", fatal: true };
 
-  if (subject.contactId) return sendStepToContact(step, subject.contactId);
+  if (subject.contactId) return sendStepToContact(step, subject.contactId, subject.flowId);
   if (!subject.leadId) return { ok: false, reason: "This run has nobody to send to.", fatal: true };
   const leadId = subject.leadId;
 
@@ -292,6 +293,9 @@ async function sendStep(
   const suppressed = await suppressedAmong(db, [phone]);
   if (suppressed.has(phone))
     return { ok: false, reason: "Opted out of WhatsApp messages.", fatal: true };
+
+  const repeatedLead = await repeatRefusal(phone, config.templateName, subject.flowId);
+  if (repeatedLead) return { ok: false, reason: repeatedLead, fatal: false, skipped: true };
 
   const { access_token: accessToken, phone_number_id: phoneNumberId } =
     await getIntegrationCredentials("whatsapp", ["access_token", "phone_number_id"]);
@@ -341,6 +345,8 @@ async function sendStep(
     params.length > 0 ? params : undefined,
   );
 
+  await recordTemplateSend({ phone, templateName: config.templateName, source: "automation", sourceId: subject.flowId, waMessageId });
+
   // Recorded on the lead's thread like any other message. An automated
   // message the counsellor cannot see is one they will contradict.
   await db.insert(whatsappMessages).values({
@@ -380,10 +386,22 @@ export function filenameFromLink(link: string): string {
   return "Document.pdf";
 }
 
+/**
+ * One message per number: when this number has already had this template from anywhere else
+ * (another automation, a broadcast, another list or record), the step is skipped rather than
+ * sent, so nobody is charged for a second copy. Returns the reason, or null to go ahead.
+ */
+async function repeatRefusal(phone: string, templateName: string, flowId: string): Promise<string | null> {
+  const got = await alreadyReceived([phone], [templateName], { exclude: { source: "automation", sourceId: flowId } });
+  const at = got.get(normalizePhone(phone) ?? phone);
+  return at ? `Skipped: this number already received “${templateName}” on ${describeWhen(at)}.` : null;
+}
+
 async function sendStepToContact(
   step: FlowStep,
   contactId: string,
-): Promise<{ ok: true; waMessageId: string } | { ok: false; reason: string; fatal: boolean }> {
+  flowId: string,
+): Promise<{ ok: true; waMessageId: string } | { ok: false; reason: string; fatal: boolean; skipped?: boolean }> {
   const config = step.config as Partial<SendTemplateConfig>;
 
   const [contact] = await db
@@ -406,6 +424,9 @@ async function sendStepToContact(
 
   const suppressed = await suppressedAmong(db, [phone]);
   if (suppressed.has(phone)) return { ok: false, reason: "Opted out of WhatsApp messages.", fatal: true };
+
+  const repeatedContact = await repeatRefusal(phone, config.templateName ?? "", flowId);
+  if (repeatedContact) return { ok: false, reason: repeatedContact, fatal: false, skipped: true };
 
   const { access_token: accessToken, phone_number_id: phoneNumberId } =
     await getIntegrationCredentials("whatsapp", ["access_token", "phone_number_id"]);
@@ -455,6 +476,7 @@ async function sendStepToContact(
     params.length > 0 ? params : undefined,
     ...(headerMedia ? [headerMedia] : []),
   );
+  await recordTemplateSend({ phone, templateName: config.templateName ?? "", source: "automation", sourceId: flowId, waMessageId });
   return { ok: true, waMessageId };
 }
 
@@ -703,7 +725,7 @@ async function runOne(run: RunRow, steps: FlowStep[]): Promise<void> {
       case "send_template": {
         let outcome;
         try {
-          outcome = await sendStep(current, { leadId: run.leadId, contactId: run.contactId });
+          outcome = await sendStep(current, { leadId: run.leadId, contactId: run.contactId, flowId: run.flowId });
         } catch (error) {
           // Meta refused it. Recorded, not retried — the same template
           // will be refused identically tomorrow and every attempt costs
@@ -714,6 +736,12 @@ async function runOne(run: RunRow, steps: FlowStep[]): Promise<void> {
           return;
         }
         if (!outcome.ok) {
+          if (outcome.skipped) {
+            // Already had this message from somewhere else: nothing to send, carry on to the next step.
+            await logEvent(run.id, current.id, "skipped", outcome.reason);
+            current = nextStep(steps, current.position);
+            break;
+          }
           await logEvent(run.id, current.id, outcome.fatal ? "stopped" : "waited", outcome.reason);
           if (outcome.fatal) {
             await endRun(run.id, "stopped", outcome.reason);

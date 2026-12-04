@@ -15,6 +15,7 @@ export function ChatRulesForm({
   autoAssignUnowned,
   aiSuggestEnabled,
   aiConfigured,
+  repeatWindowDays,
 }: {
   alertEnabled: boolean;
   alertMinutes: number;
@@ -22,6 +23,7 @@ export function ChatRulesForm({
   autoAssignUnowned: boolean;
   aiSuggestEnabled: boolean;
   aiConfigured: boolean;
+  repeatWindowDays: number;
 }) {
   const [state, action, pending] = useActionState(saveChatRules, {} as AutoReplyState);
   return (
@@ -55,6 +57,17 @@ export function ChatRulesForm({
         Adds a Suggest button next to Send. It sends that conversation&rsquo;s recent messages (not the phone number) to Google&rsquo;s Gemini service;
         a person always reads and sends the reply.{aiConfigured ? "" : " Needs GEMINI_API_KEY to be set before it works."}
       </p>
+      <div className="flex flex-col gap-1 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>Don&rsquo;t send a number the same template again within</span>
+          <Input name="repeatWindowDays" type="number" min={0} max={3650} defaultValue={repeatWindowDays} className="h-9 w-24" />
+          <span>days.</span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Applies to broadcasts and automations, by phone number, so somebody who is on two lists, or a lead and on a list, gets one copy and
+          you pay for one. Enter 0 to switch it off.
+        </p>
+      </div>
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" disabled={pending}>Save</Button>
         <FormMessage error={state.error} success={state.success} />

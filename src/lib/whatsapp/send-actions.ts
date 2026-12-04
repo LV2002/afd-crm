@@ -15,6 +15,7 @@ import {
 } from "@/lib/integrations/whatsapp/client";
 import { MetaGraphApiError } from "@/lib/integrations/meta/graph-client";
 import { createClient } from "@/lib/supabase/server";
+import { recordTemplateSend } from "@/lib/whatsapp/repeat-guard";
 import { NO_SENDER_NUMBER_MESSAGE, senderNumberFor } from "@/lib/whatsapp/sender-number";
 import {
   isWithinCustomerServiceWindow,
@@ -184,6 +185,11 @@ async function recordAndSend(
         ...(typeof sent === "string" ? {} : { media_id: sent.mediaId }),
       })
       .eq("id", inserted.id);
+    // A template sent by hand counts as sent: a broadcast or automation must not send the same
+    // one to this number again. Not blocked here — a person choosing to is a decision.
+    if (insertFields.messageType === "template" && insertFields.templateName) {
+      await recordTemplateSend({ phone: toPhone, templateName: insertFields.templateName, source: "manual", waMessageId });
+    }
   } catch (err) {
     const message = err instanceof MetaGraphApiError ? err.message : "Could not reach WhatsApp.";
     await supabase.from("whatsapp_messages").update({ status: "failed", error_message: message }).eq("id", inserted.id);

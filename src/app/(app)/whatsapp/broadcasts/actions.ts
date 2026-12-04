@@ -8,6 +8,8 @@ import { can, getCurrentUser } from "@/lib/auth/session";
 import { getIntegrationCredential } from "@/lib/integrations/credentials";
 import { MetaGraphApiError } from "@/lib/integrations/meta/graph-client";
 import { uploadMedia } from "@/lib/integrations/whatsapp/client";
+import { normalizePhone } from "@/lib/identity/normalize-phone";
+import { alreadyReceived, describeWhen, repeatWindowDays } from "@/lib/whatsapp/repeat-guard";
 import { resolveAudience, type AudienceEntity, type AudienceSpec } from "@/lib/whatsapp/audience";
 import { mediaKindFor, validateWhatsAppMedia } from "@/lib/whatsapp/media";
 import { resolveMergeValues, type MergeValues } from "@/lib/whatsapp/merge-values";
@@ -67,6 +69,8 @@ export interface AudiencePreview {
   noConsent: number;
   /** Database only: already a lead, so left to the leads audience. */
   alreadyLeads?: number;
+  /** Already got this template within the repeat window (whichever list or record they came from), so left out. */
+  alreadyReceived?: number;
   /** A few names, so somebody can sanity-check that the filters mean what they think. */
   sample: string[];
   /**
@@ -132,6 +136,26 @@ function readParamSources(
 }
 
 /**
+ * One message per number: takes out anybody who already received this template
+ * within the repeat window, whichever list, lead record or earlier broadcast or
+ * automation it was through. Skipped entirely when the sender chose to send it
+ * again on purpose. The check is made again at send time, because the audience
+ * is frozen when the broadcast is made and the send can be days later.
+ */
+async function withoutRepeats<T extends { phone: string }>(
+  members: T[],
+  templateNames: string[],
+  sendAgain: boolean,
+): Promise<{ members: T[]; repeats: number; days: number; latest: Date | null }> {
+  const days = await repeatWindowDays();
+  if (sendAgain || days <= 0 || templateNames.length === 0) return { members, repeats: 0, days, latest: null };
+  const got = await alreadyReceived(members.map((m) => m.phone), templateNames, { days });
+  const kept = members.filter((m) => !got.has(normalizePhone(m.phone) ?? m.phone));
+  const latest = [...got.values()].sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+  return { members: kept, repeats: members.length - kept.length, days, latest };
+}
+
+/**
  * How many people the current filters actually reach, before anything is
  * sent. A broadcast is irreversible and costs money per message, so
  * "you are about to message 412 people" belongs on the screen while the
@@ -157,7 +181,11 @@ export async function previewAudience(formData: FormData): Promise<AudiencePrevi
 
   const supabase = await createClient();
   try {
-    const { members, skipped } = await resolveAudience(supabase, user, spec);
+    const resolved = await resolveAudience(supabase, user, spec);
+    const { skipped } = resolved;
+    const templates = [String(formData.get("templateName") ?? "").trim(), String(formData.get("templateNameB") ?? "").trim()].filter(Boolean);
+    const filtered = await withoutRepeats(resolved.members, templates, formData.get("sendAgain") === "on");
+    const members = filtered.members;
     const keys = requestedKeys(formData);
     const first = members[0];
     const sampleValues =
@@ -172,6 +200,7 @@ export async function previewAudience(formData: FormData): Promise<AudiencePrevi
       duplicatePhone: skipped.duplicatePhone,
       noConsent: skipped.noConsent,
       alreadyLeads: skipped.alreadyLeads,
+      alreadyReceived: filtered.repeats,
       sample: members.slice(0, 5).map((member) => member.name),
       sampleValues,
     };
@@ -252,6 +281,20 @@ export async function createBroadcast(
   if (audience.members.length === 0) {
     return { error: "Nobody matches those filters — nothing would be sent." };
   }
+
+  // One message per number: leave out anybody who already got this template, from any list or record.
+  const sendAgain = formData.get("sendAgain") === "on";
+  const repeat = await withoutRepeats(
+    audience.members,
+    [templateName.trim(), templateNameB].filter(Boolean),
+    sendAgain,
+  );
+  if (repeat.members.length === 0) {
+    return {
+      error: `Everybody in this audience already received this message${repeat.latest ? ` (most recently ${describeWhen(repeat.latest)})` : ""} within the last ${repeat.days} days, so nothing would be sent. Tick “send it again anyway” if you really mean to.`,
+    };
+  }
+  audience = { ...audience, members: repeat.members };
 
   // The header image or video, if this template was approved with one.
   //
@@ -344,6 +387,7 @@ export async function createBroadcast(
           : "en_US",
       template_name_b: templateNameB || null,
       template_language_b: templateNameB ? templateLanguageB || "en_US" : null,
+      allow_repeat: sendAgain,
       body_param: typeof bodyParam === "string" && bodyParam.trim() ? bodyParam.trim() : null,
       body_params: sources,
       header_media_id: headerMedia?.id ?? null,
@@ -405,6 +449,8 @@ export async function createBroadcast(
       templateNameB: templateNameB || null,
       headerMedia: headerMedia?.fileName ?? null,
       recipients: audience.members.length,
+      leftOutAlreadyReceived: repeat.repeats,
+      sendAgain,
       scheduledFor: scheduledFor?.toISOString() ?? null,
       personalised: sources.some((source) => source.kind === "variable"),
     },

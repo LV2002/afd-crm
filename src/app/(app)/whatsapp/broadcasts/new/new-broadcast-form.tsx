@@ -96,6 +96,7 @@ export function NewBroadcastForm({
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [templateName, setTemplateName] = useState(templates[0]?.name ?? "");
   const [templateNameB, setTemplateNameB] = useState("");
+  const [sendAgain, setSendAgain] = useState(false);
   const [preview, setPreview] = useState<AudiencePreview | null>(null);
   const [previewing, startPreview] = useTransition();
   const [sources, setSources] = useState<ParamSource[]>([]);
@@ -198,6 +199,10 @@ export function NewBroadcastForm({
     for (const id of listIds) data.append("listIds", id);
     data.set("filters", serialisedFilters);
     data.set("bodyParams", serialisedSources);
+    // So the count leaves out people who already had this message, whichever list they are on.
+    data.set("templateName", templateName);
+    if (templateNameB) data.set("templateNameB", templateNameB);
+    if (sendAgain) data.set("sendAgain", "on");
     startPreview(async () => setPreview(await previewAudience(data)));
   }
 
@@ -342,6 +347,8 @@ export function NewBroadcastForm({
             {preview.noPhone > 0 && `${preview.noPhone} skipped for having no number. `}
             {preview.duplicatePhone > 0 &&
               `${preview.duplicatePhone} share a number with somebody already on the list and get one message between them. `}
+            {(preview.alreadyReceived ?? 0) > 0 &&
+              `${preview.alreadyReceived} already got this message recently (from any list, lead or earlier send) and are left out, so nobody is charged twice. `}
             {preview.doNotContact > 0 &&
               `${preview.doNotContact} marked do-not-contact are excluded everywhere. `}
             {(preview.alreadyLeads ?? 0) > 0 &&
@@ -381,6 +388,26 @@ export function NewBroadcastForm({
         </div>
 
         <input type="hidden" name="templateLanguage" value={template?.language ?? "en_US"} />
+
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="sendAgain"
+            checked={sendAgain}
+            onChange={(event) => {
+              setSendAgain(event.target.checked);
+              setPreview(null);
+            }}
+            className="mt-1"
+          />
+          <span>
+            Send it again even to people who already got it
+            <span className="block text-xs text-muted-foreground">
+              Normally a number that has already had this template is skipped, whichever list or record it is on, because each message
+              costs money. The window is set under Chats → Auto replies &amp; rules.
+            </span>
+          </span>
+        </label>
 
         <div className="flex flex-col gap-2">
           <Label htmlFor="broadcast-template-b">Test a second version (optional)</Label>

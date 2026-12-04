@@ -28,7 +28,7 @@ import type { FlowStepKind } from "../src/lib/whatsapp/flow-engine";
 const client = await import("../src/lib/integrations/whatsapp/client");
 const { advanceRuns, resolveReply } = await import("../src/lib/whatsapp/flow-runner");
 const { db } = await import("../src/lib/db/client");
-const { leads, whatsappFlowRuns, whatsappFlowSteps, whatsappFlows, whatsappMessages } = await import("../src/lib/db/schema");
+const { leads, whatsappFlowRuns, whatsappFlowSteps, whatsappFlows, whatsappMessages, whatsappTemplateSends } = await import("../src/lib/db/schema");
 const { setIntegrationCredential, deleteIntegrationCredential } = await import("../src/lib/integrations/credentials");
 
 const MARKER = "WhatsAppRichStepsTest";
@@ -78,6 +78,8 @@ async function runRow(id: string) {
 }
 
 beforeAll(async () => {
+  // The one-message-per-number ledger remembers what an earlier run sent to these fixed numbers.
+  await db.delete(whatsappTemplateSends);
   await cleanup();
   await setIntegrationCredential("whatsapp", "access_token", "fake-access-token");
   await setIntegrationCredential("whatsapp", "phone_number_id", `${MARKER}-phone`);

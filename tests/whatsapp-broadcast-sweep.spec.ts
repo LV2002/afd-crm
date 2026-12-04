@@ -32,7 +32,7 @@ vi.mock("../src/lib/integrations/whatsapp/client", () => ({
 const { sendTemplateMessage } = await import("../src/lib/integrations/whatsapp/client");
 const { GET } = await import("../src/app/api/cron/whatsapp-broadcast-sweep/route");
 const { db } = await import("../src/lib/db/client");
-const { leads, profiles, roles, tags, whatsappBroadcastRecipients, whatsappBroadcasts } = await import("../src/lib/db/schema");
+const { leads, profiles, roles, tags, whatsappBroadcastRecipients, whatsappBroadcasts, whatsappTemplateSends } = await import("../src/lib/db/schema");
 const { setIntegrationCredential, deleteIntegrationCredential } = await import("../src/lib/integrations/credentials");
 
 const MARKER = "WhatsAppBroadcastSweepTest";
@@ -72,6 +72,8 @@ async function sweep() {
 }
 
 beforeAll(async () => {
+  // The one-message-per-number ledger remembers what an earlier run sent to these fixed numbers.
+  await db.delete(whatsappTemplateSends);
   await sweep();
 
   const [counsellorRole] = await db.select({ id: roles.id }).from(roles).where(eq(roles.code, "counsellor"));

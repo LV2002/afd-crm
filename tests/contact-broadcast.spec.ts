@@ -11,7 +11,7 @@ loadEnv({ path: ".env.local", override: true });
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set.");
 
 const { db } = await import("../src/lib/db/client");
-const { contactListMembers, contactLists, contacts, leadIdentifiers, leads, whatsappSuppressions } = await import("../src/lib/db/schema");
+const { contactListMembers, contactLists, contacts, leadIdentifiers, leads, whatsappSuppressions, whatsappTemplateSends } = await import("../src/lib/db/schema");
 const { resolveAudience } = await import("../src/lib/whatsapp/audience");
 const { messageableContactIds } = await import("../src/lib/contacts/whatsapp-eligibility");
 
@@ -33,6 +33,8 @@ async function sweep() {
 }
 
 beforeAll(async () => {
+  // The one-message-per-number ledger remembers what an earlier run sent to these fixed numbers.
+  await db.delete(whatsappTemplateSends);
   await sweep();
   const [a] = await db.insert(contactLists).values({ name: `${MARK} agreed`, useForWhatsapp: true }).returning({ id: contactLists.id });
   const [b] = await db.insert(contactLists).values({ name: `${MARK} not agreed`, useForWhatsapp: false }).returning({ id: contactLists.id });
