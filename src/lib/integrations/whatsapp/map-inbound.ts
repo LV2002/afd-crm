@@ -18,6 +18,11 @@ export interface WhatsAppInboundMessage {
   system?: { body?: string; type?: string; new_wa_id?: string };
   /** A purchase from a catalogue. */
   order?: { catalog_id?: string; text?: string; product_items?: Array<{ product_retailer_id?: string; quantity?: number }> };
+  /**
+   * Present when they replied to one particular message (a swipe-reply, or a tap on a template's
+   * button): `id` is the wa_message_id of the message being answered.
+   */
+  context?: { id?: string; from?: string };
   /** An emoji reaction to an earlier message. An empty `emoji` is the reaction being taken back. */
   reaction?: { message_id?: string; emoji?: string };
   /**

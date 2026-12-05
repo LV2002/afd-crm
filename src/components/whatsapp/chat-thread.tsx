@@ -3,6 +3,7 @@
 import { AlertCircle, Check, CheckCheck, Clock, StickyNote } from "lucide-react";
 import * as React from "react";
 
+import { mediaLabel } from "@/lib/whatsapp/media-label";
 import { MessageContent } from "@/components/whatsapp/message-content";
 import { formatDateIST } from "@/lib/format/date";
 import type { WhatsAppThreadMessage } from "@/lib/whatsapp/get-thread";
@@ -49,7 +50,26 @@ function Pill({ children, tone = "day" }: { children: React.ReactNode; tone?: "d
   );
 }
 
-function Bubble({ message }: { message: WhatsAppThreadMessage }) {
+/** A one-line reminder of a message, for the quote above a reply. */
+function quoteText(message: WhatsAppThreadMessage): string {
+  const said = (message.body ?? "").replace(/\s+/g, " ").trim();
+  if (message.messageType === "media") return said ? `${mediaLabel(message.mediaMimeType)} · ${said}` : mediaLabel(message.mediaMimeType);
+  if (message.messageType === "template") return said || `Template: ${message.templateName ?? "message"}`;
+  return said || "(no text)";
+}
+
+/** What a reply was answering, drawn the way WhatsApp draws it: a bar down the side, who said it, and the start of it. */
+function Quote({ original }: { original: WhatsAppThreadMessage | undefined }) {
+  const from = !original ? null : original.direction === "outbound" ? (original.originLabel ?? "You") : "Them";
+  return (
+    <div className="mb-1 rounded-md border-l-4 border-[#06cf9c] bg-black/5 px-2 py-1 text-xs dark:bg-white/10">
+      <p className="font-medium text-[#06a884]">{from ?? "An earlier message"}</p>
+      <p className="line-clamp-2 whitespace-pre-wrap opacity-80">{original ? quoteText(original) : "Replied to a message that is not in this chat"}</p>
+    </div>
+  );
+}
+
+function Bubble({ message, byWaId }: { message: WhatsAppThreadMessage; byWaId: Map<string, WhatsAppThreadMessage> }) {
   const out = message.direction === "outbound";
   return (
     <div className={cn("flex", out ? "justify-end" : "justify-start")}>
@@ -61,6 +81,11 @@ function Bubble({ message }: { message: WhatsAppThreadMessage }) {
             : "rounded-tl-none bg-white text-[#111b21] dark:bg-[#202c33] dark:text-[#e9edef]",
         )}
       >
+        {/* Where it came from, so a counsellor can tell an automated message from one a person typed. */}
+        {out && message.originLabel && (
+          <p className="mb-0.5 text-[0.6875rem] font-medium text-[#06a884] dark:text-[#53bdeb]">{message.originLabel}</p>
+        )}
+        {message.replyToWaMessageId && <Quote original={byWaId.get(message.replyToWaMessageId)} />}
         <MessageContent message={message} />
         <span className="float-right ml-3 mt-1 flex items-center gap-1 text-[0.6875rem] leading-none text-[#667781] dark:text-[#8696a0]">
           {formatDateIST(message.occurredAt, "h:mm a")}
@@ -117,6 +142,9 @@ export function ChatThread({
     if (el) el.scrollTop = el.scrollHeight;
   }, [items.length]);
 
+  // Every message by Meta's id, so a reply can show what it is a reply to.
+  const byWaId = React.useMemo(() => new Map(messages.flatMap((m) => (m.waMessageId ? [[m.waMessageId, m] as const] : []))), [messages]);
+
   let lastDay = "";
   return (
     <div
@@ -145,7 +173,7 @@ export function ChatThread({
         return (
           <React.Fragment key={m.id}>
             {header}
-            {m.messageType === "system" ? <Pill tone="notice">{m.body ?? "WhatsApp system notice"}</Pill> : <Bubble message={m} />}
+            {m.messageType === "system" ? <Pill tone="notice">{m.body ?? "WhatsApp system notice"}</Pill> : <Bubble message={m} byWaId={byWaId} />}
           </React.Fragment>
         );
       })}

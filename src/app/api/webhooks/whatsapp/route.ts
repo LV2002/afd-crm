@@ -308,6 +308,8 @@ export async function POST(request: Request) {
               counsellorId: matched?.assignedTo ?? number?.counsellorId ?? null,
               direction: "inbound",
               waMessageId: message.id,
+              // Which of our messages they swiped to reply to, when they did.
+              replyToWaMessageId: message.context?.id ?? null,
               fromPhone: normalizePhone(message.from) ?? message.from,
               toPhone:
                 value.metadata?.display_phone_number ?? value.metadata?.phone_number_id ?? "",

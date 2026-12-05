@@ -84,7 +84,11 @@ function preview(raw: MessageRow): string {
     const caption = (row.body ?? "").replace(/\s+/g, " ").trim();
     return caption ? `${mediaLabel(row.media_mime_type)} · ${caption}` : mediaLabel(row.media_mime_type);
   }
-  if (row.message_type === "template") return `Template: ${row.template_name ?? "sent"}`;
+  if (row.message_type === "template") {
+    // What the message actually said when we have it; the template's name only as a fallback.
+    const said = (row.body ?? "").replace(/\s+/g, " ").trim();
+    return said ? said : `Template: ${row.template_name ?? "sent"}`;
+  }
   return (row.body ?? "").replace(/\s+/g, " ").trim() || "(empty message)";
 }
 

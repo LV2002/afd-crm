@@ -34,6 +34,7 @@ export function InboundMedia({
 }) {
   const [url, setUrl] = React.useState<string | null>(null);
   const [state, setState] = React.useState<"idle" | "loading" | "failed">("idle");
+  const [problem, setProblem] = React.useState<string | null>(null);
   const isImage = (mimeType ?? "").startsWith("image/");
   const isAudio = (mimeType ?? "").startsWith("audio/");
   const isVideo = (mimeType ?? "").startsWith("video/");
@@ -45,6 +46,7 @@ export function InboundMedia({
       setUrl(result.url);
       setState("idle");
     } else {
+      setProblem(result.error ?? null);
       setState("failed");
     }
   }, [messageId]);
@@ -60,7 +62,7 @@ export function InboundMedia({
       <VoiceNote src={url} outbound={outbound} />
     ) : (
       <span className="text-sm opacity-80">
-        {state === "failed" ? "Could not load the voice note." : "Loading the voice note…"}
+        {state === "failed" ? (problem ?? "Could not load the voice note.") : "Loading the voice note…"}
       </span>
     );
   }
@@ -95,7 +97,7 @@ export function InboundMedia({
     return (
       <span className="flex items-center gap-2 text-sm opacity-80">
         <ImageIcon className="size-4" />
-        {state === "failed" ? "Could not load the image." : "Loading the image…"}
+        {state === "failed" ? (problem ?? "Could not load the image.") : "Loading the image…"}
       </span>
     );
   }

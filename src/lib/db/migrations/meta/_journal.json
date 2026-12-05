@@ -1100,6 +1100,13 @@
       "when": 1798207208000,
       "tag": "0156_one_message_per_number",
       "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "7",
+      "when": 1798293608000,
+      "tag": "0157_whatsapp_media_access_and_sent_messages",
+      "breakpoints": true
     }
   ]
 }
