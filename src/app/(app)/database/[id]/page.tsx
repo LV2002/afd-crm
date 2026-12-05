@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 
 import { updateContact } from "../actions";
 import { ContactForm } from "../contact-form";
+import { ContactLists } from "./contact-lists";
 import { ContactActions } from "./contact-actions";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   if (!contact) notFound();
 
   const [{ data: lists }, schema, state] = await Promise.all([
-    supabase.from("contact_lists").select("id, name").returns<Array<{ id: string; name: string }>>(),
+    supabase.from("contact_lists").select("id, name, auto_role").is("archived_at", null).returns<Array<{ id: string; name: string; auto_role: string | null }>>(),
     getFieldSchema(supabase, "lead", user),
     leadStateFor([{ id: contact.id, phone: contact.phone, email: contact.email, leadId: contact.lead_id }]),
   ]);
@@ -68,10 +69,16 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           ← Back to the database
         </Link>
         <h2 className="text-xl font-semibold">{contact.name}</h2>
-        <p className="text-sm text-muted-foreground">
-          On: {contact.contact_list_members.map((m) => listName.get(m.list_id)).filter(Boolean).join(", ") || "no list"}
-        </p>
       </div>
+
+      <ContactLists
+        contactId={contact.id}
+        memberOf={contact.contact_list_members.flatMap((m) => (listName.has(m.list_id) ? [{ id: m.list_id, name: listName.get(m.list_id) as string }] : []))}
+        addable={(lists ?? [])
+          .filter((l) => l.auto_role !== "students" && l.auto_role !== "parents" && !contact.contact_list_members.some((m) => m.list_id === l.id))
+          .map((l) => ({ id: l.id, name: l.name }))}
+        canManage={canManage}
+      />
 
       <ContactActions
         contactId={contact.id}

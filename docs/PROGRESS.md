@@ -9312,3 +9312,6 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 - Voice notes are fetched straight away; opening a not-yet-fetched file fetches it (under the person's session); the real error is shown instead of a generic one.
 - Broadcast, lead-automation and database-automation template messages are recorded in the chat with their wording and a Broadcast/Automation label. A reply shows the message it answers.
 - Not verified locally: the storage policies (a plain Postgres has no Storage); check a photo and a voice note after deploy.
+
+## Remove / move people between lists (2026-12-05)
+- Database → Contacts: tick people (select-all too) → Remove from this list / Move to another / Also add to another. A person's page lists their lists with a remove button each and an "Add to another list". Confirmation shows consent and automation effects first. `changeListMembership`; tests/database-list-changes.spec.ts.

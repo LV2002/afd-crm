@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { writeAuditLog } from "@/lib/audit/log";
@@ -12,7 +12,7 @@ import { promoteContact, type PromoteResult } from "@/lib/contacts/promote";
 import { markAllProfilesUnsynced, syncAllProfileContacts } from "@/lib/contacts/profile-sync";
 import { saveContact } from "@/lib/contacts/save";
 import { db } from "@/lib/db/client";
-import { contactLists, contacts } from "@/lib/db/schema";
+import { contactListMembers, contactLists, contacts } from "@/lib/db/schema";
 import { getFieldSchema, type FieldSchemaEntry } from "@/lib/fields/get-field-schema";
 import { OPTION_BEARING_TYPES, resolveFieldOptions, type FieldOption } from "@/lib/fields/resolve-field-options";
 import { normalizeEmail } from "@/lib/identity/normalize-email";
@@ -326,6 +326,149 @@ export async function removeContact(contactId: string): Promise<DatabaseFormStat
   await writeAuditLog(supabase, { actorId: user.id, action: "contact.remove", entityType: "contacts", entityId: contactId });
   revalidate();
   return { success: "Removed." };
+}
+
+// ── Removing from and moving between lists ─────────────────────────────────
+
+export type ListChange = "remove" | "move" | "add";
+
+export interface ListChangeResult {
+  error?: string;
+  success?: string;
+  /** Preview only: what the change would do, so the person can confirm knowingly. */
+  preview?: {
+    people: number;
+    /** Already on the target list, so nothing to add for them. */
+    alreadyThere: number;
+    /** Not on any list marked as agreed to WhatsApp, going onto one that is. */
+    noConsentYet: number;
+    /** Active automations that start when somebody joins the target list: they would be messaged. */
+    watchedBy: string[];
+    /** The list being left is filled in automatically and may put them back. */
+    fromIsAutomatic: boolean;
+  };
+}
+
+const MAX_PER_CHANGE = 2000;
+
+/**
+ * Takes people off a list, moves them to another, or adds them to another.
+ *
+ * Only the membership changes: nobody is deleted from the database, and
+ * everything else about them stays. Every change is written to the audit log.
+ *
+ * With `dryRun` it only reports what would happen, because two of the effects
+ * matter before the fact and not after: putting somebody on a list marked
+ * "agreed to WhatsApp" says that they agreed, and an automation that starts
+ * when somebody joins a list will message them.
+ *
+ * The students and parents lists are filled in from profile forms, so nobody
+ * is added or moved INTO them by hand. Leaving one is allowed, but the hourly
+ * sync puts a student back for as long as they are active in the batch.
+ */
+export async function changeListMembership(input: {
+  contactIds: string[];
+  mode: ListChange;
+  fromListId?: string | null;
+  toListId?: string | null;
+  dryRun?: boolean;
+  /** The person has seen the preview's warnings and wants it done. */
+  confirmed?: boolean;
+}): Promise<ListChangeResult> {
+  const user = await getCurrentUser();
+  if (!user || !can(user, "contact.manage")) return { error: "You don't have permission to do that." };
+
+  const ids = [...new Set(input.contactIds)].filter((id) => UUID.test(id));
+  if (ids.length === 0) return { error: "Tick at least one person." };
+  if (ids.length > MAX_PER_CHANGE) return { error: `Do ${MAX_PER_CHANGE.toLocaleString("en-IN")} or fewer at a time.` };
+
+  const { mode } = input;
+  const from = input.fromListId && UUID.test(input.fromListId) ? input.fromListId : null;
+  const to = input.toListId && UUID.test(input.toListId) ? input.toListId : null;
+  if ((mode === "remove" || mode === "move") && !from) return { error: "Choose the list to take them off." };
+  if ((mode === "move" || mode === "add") && !to) return { error: "Choose the list to put them on." };
+  if (mode === "move" && from === to) return { error: "That is the list they are already on." };
+
+  const lists = await db
+    .select({ id: contactLists.id, name: contactLists.name, autoRole: contactLists.autoRole, agreed: contactLists.useForWhatsapp, archived: contactLists.archivedAt })
+    .from(contactLists)
+    .where(inArray(contactLists.id, [from, to].filter((v): v is string => Boolean(v))));
+  const fromList = lists.find((l) => l.id === from);
+  const toList = lists.find((l) => l.id === to);
+  if (from && !fromList) return { error: "That list no longer exists." };
+  if (to && (!toList || toList.archived)) return { error: "That list is not available." };
+  if (toList && (toList.autoRole === "students" || toList.autoRole === "parents")) {
+    return { error: `“${toList.name}” is filled in automatically from profile forms, so people can't be added to it by hand.` };
+  }
+  const fromIsAutomatic = fromList?.autoRole === "students" || fromList?.autoRole === "parents";
+
+  // Who is already there, and who has no consent on record elsewhere.
+  let alreadyThere = 0;
+  let noConsentYet = 0;
+  let watchedBy: string[] = [];
+  if (toList) {
+    const there = await db
+      .select({ id: contactListMembers.contactId })
+      .from(contactListMembers)
+      .where(and(eq(contactListMembers.listId, toList.id), inArray(contactListMembers.contactId, ids)));
+    alreadyThere = there.length;
+    if (toList.agreed) {
+      const ok = await db.execute<{ id: string }>(sql`
+        select distinct m.contact_id as id
+        from contact_list_members m
+        join contact_lists l on l.id = m.list_id and l.use_for_whatsapp and l.archived_at is null
+        where m.contact_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+          and m.list_id <> ${toList.id}::uuid
+          ${mode === "move" && from ? sql`and m.list_id <> ${from}::uuid` : sql``}`);
+      noConsentYet = ids.length - [...ok].length;
+    }
+    const watching = await db.execute<{ name: string }>(sql`
+      select name from whatsapp_flows
+      where deleted_at is null and is_active and trigger_type = 'list_joined'
+        and trigger_config->'listIds' @> to_jsonb(${toList.id}::text)`);
+    watchedBy = [...watching].map((f) => f.name);
+  }
+
+  if (input.dryRun) {
+    return { preview: { people: ids.length, alreadyThere, noConsentYet, watchedBy, fromIsAutomatic } };
+  }
+  if (toList?.agreed && noConsentYet > 0 && !input.confirmed) {
+    return { error: `${noConsentYet} of these people are not on any list marked as agreed to WhatsApp. Confirm to put them on “${toList.name}”, which says they did.` };
+  }
+
+  await db.transaction(async (tx) => {
+    if (toList && (mode === "move" || mode === "add")) {
+      await tx
+        .insert(contactListMembers)
+        .values(ids.map((contactId) => ({ contactId, listId: toList.id, addedBy: user.id })))
+        .onConflictDoNothing();
+    }
+    if (fromList && (mode === "move" || mode === "remove")) {
+      await tx
+        .delete(contactListMembers)
+        .where(and(eq(contactListMembers.listId, fromList.id), inArray(contactListMembers.contactId, ids)));
+    }
+  });
+
+  const supabase = await createClient();
+  await writeAuditLog(supabase, {
+    actorId: user.id,
+    action: `contact_list.members_${mode}`,
+    entityType: "contact_lists",
+    entityId: (to ?? from) as string,
+    after: { mode, from: fromList?.name ?? null, to: toList?.name ?? null, people: ids.length, contactIds: ids.slice(0, 100) },
+  });
+  revalidate();
+  revalidatePath("/database/[id]", "page");
+
+  const n = `${ids.length} ${ids.length === 1 ? "person" : "people"}`;
+  const text =
+    mode === "remove"
+      ? `Took ${n} off “${fromList?.name}”.${fromIsAutomatic ? " That list fills itself from profile forms, so active students may be put back within the hour." : ""}`
+      : mode === "move"
+        ? `Moved ${n} from “${fromList?.name}” to “${toList?.name}”.`
+        : `Added ${n} to “${toList?.name}”${alreadyThere > 0 ? ` (${alreadyThere} already on it)` : ""}.`;
+  return { success: text };
 }
 
 /**
