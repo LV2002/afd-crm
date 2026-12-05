@@ -55,6 +55,7 @@ import {
 import { resolveMergeValues } from "./merge-values";
 import { parseParamSources, resolveParams } from "./personalise";
 import { suppressedAmong } from "./opt-out";
+import { recordOutboundTemplate } from "./record-outbound";
 import { alreadyReceived, describeWhen, recordTemplateSend } from "./repeat-guard";
 
 /**
@@ -349,17 +350,16 @@ async function sendStep(
 
   // Recorded on the lead's thread like any other message. An automated
   // message the counsellor cannot see is one they will contradict.
-  await db.insert(whatsappMessages).values({
+  await recordOutboundTemplate({
     leadId: lead.id,
     counsellorId: lead.assignedTo,
-    direction: "outbound",
-    waMessageId,
+    phone,
     fromPhone: phoneNumberId,
-    toPhone: phone,
-    messageType: "template",
     templateName: config.templateName,
-    body: params.join(" · ") || null,
-    status: "sent",
+    language: config.templateLanguage ?? "en_US",
+    params,
+    waMessageId,
+    origin: `Automation · ${await flowName(subject.flowId)}`,
   });
 
   return { ok: true, waMessageId };
@@ -391,6 +391,12 @@ export function filenameFromLink(link: string): string {
  * (another automation, a broadcast, another list or record), the step is skipped rather than
  * sent, so nobody is charged for a second copy. Returns the reason, or null to go ahead.
  */
+/** The automation's name, for the label on what it sent. */
+async function flowName(flowId: string): Promise<string> {
+  const [row] = await db.select({ name: whatsappFlows.name }).from(whatsappFlows).where(eq(whatsappFlows.id, flowId));
+  return row?.name ?? "automation";
+}
+
 async function repeatRefusal(phone: string, templateName: string, flowId: string): Promise<string | null> {
   const got = await alreadyReceived([phone], [templateName], { exclude: { source: "automation", sourceId: flowId } });
   const at = got.get(normalizePhone(phone) ?? phone);
@@ -405,7 +411,7 @@ async function sendStepToContact(
   const config = step.config as Partial<SendTemplateConfig>;
 
   const [contact] = await db
-    .select({ id: contacts.id, name: contacts.name, phone: contacts.phone })
+    .select({ id: contacts.id, name: contacts.name, phone: contacts.phone, leadId: contacts.leadId })
     .from(contacts)
     .where(and(eq(contacts.id, contactId), isNull(contacts.deletedAt)));
   if (!contact) return { ok: false, reason: "The contact no longer exists.", fatal: true };
@@ -477,6 +483,17 @@ async function sendStepToContact(
     ...(headerMedia ? [headerMedia] : []),
   );
   await recordTemplateSend({ phone, templateName: config.templateName ?? "", source: "automation", sourceId: flowId, waMessageId });
+  // Into their chat: the lead's if this person is one, otherwise the conversation for the number.
+  await recordOutboundTemplate({
+    leadId: contact.leadId,
+    phone,
+    fromPhone: phoneNumberId,
+    templateName: config.templateName ?? "",
+    language: config.templateLanguage ?? "en_US",
+    params,
+    waMessageId,
+    origin: `Automation · ${await flowName(flowId)}`,
+  });
   return { ok: true, waMessageId };
 }
 

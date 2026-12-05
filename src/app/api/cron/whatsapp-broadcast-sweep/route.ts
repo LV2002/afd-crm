@@ -11,6 +11,7 @@ import { getIntegrationCredentials } from "@/lib/integrations/credentials";
 import { normalizePhone } from "@/lib/identity/normalize-phone";
 import { advanceRuns } from "@/lib/whatsapp/flow-runner";
 import { downloadPendingMedia } from "@/lib/whatsapp/inbound-media";
+import { recordOutboundTemplate } from "@/lib/whatsapp/record-outbound";
 import { alreadyReceived, describeWhen, recordTemplateSend, repeatWindowDays } from "@/lib/whatsapp/repeat-guard";
 import { suppressedAmong } from "@/lib/whatsapp/opt-out";
 import { sendTemplateMessage } from "@/lib/integrations/whatsapp/client";
@@ -103,6 +104,8 @@ async function run(request: Request) {
       broadcastId: whatsappBroadcastRecipients.broadcastId,
       phone: whatsappBroadcastRecipients.phone,
       contactId: whatsappBroadcastRecipients.contactId,
+      leadId: whatsappBroadcastRecipients.leadId,
+      broadcastName: whatsappBroadcasts.name,
       templateName: whatsappBroadcasts.templateName,
       templateLanguage: whatsappBroadcasts.templateLanguage,
       templateNameB: whatsappBroadcasts.templateNameB,
@@ -269,6 +272,17 @@ async function run(request: Request) {
           : undefined,
       );
 
+      // Into the person's chat, so a counsellor can see what was sent and what a reply answers.
+      await recordOutboundTemplate({
+        leadId: row.leadId,
+        phone: row.phone,
+        fromPhone: phoneNumberId,
+        templateName: sendingTemplate,
+        language: row.variant === "b" && row.templateNameB ? (row.templateLanguageB ?? "en_US") : row.templateLanguage,
+        params: row.params && row.params.length > 0 ? row.params : row.bodyParam ? [row.bodyParam] : [],
+        waMessageId,
+        origin: `Broadcast · ${row.broadcastName}`,
+      });
       await recordTemplateSend({ phone: row.phone, templateName: sendingTemplate, source: "broadcast", sourceId: row.broadcastId, waMessageId });
       sentThisBatch.add(`${phoneKey}|${row.templateName}`);
       await db

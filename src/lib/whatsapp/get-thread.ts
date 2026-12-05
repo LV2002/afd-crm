@@ -7,6 +7,12 @@ import { readableMessage } from "./placeholders";
 
 export interface WhatsAppThreadMessage {
   id: string;
+  /** Meta's id for it, so a reply that says which message it answers can be matched back to this one. */
+  waMessageId: string | null;
+  /** The wa_message_id of the message this one is a reply to, when they swipe-replied or tapped a template button. */
+  replyToWaMessageId: string | null;
+  /** "Broadcast · <name>" / "Automation · <name>" for something we sent without a person typing it. */
+  originLabel: string | null;
   direction: "inbound" | "outbound";
   messageType: "text" | "template" | "media" | "system";
   body: string | null;
@@ -25,6 +31,9 @@ export interface WhatsAppThreadMessage {
 
 interface MessageRow {
   id: string;
+  wa_message_id: string | null;
+  reply_to_wa_message_id: string | null;
+  origin_label: string | null;
   direction: "inbound" | "outbound";
   message_type: "text" | "template" | "media" | "system";
   body: string | null;
@@ -59,11 +68,14 @@ export async function getWhatsAppThread(
 }
 
 const THREAD_COLUMNS =
-  "id, direction, message_type, body, template_name, media_id, media_mime_type, media_storage_path, media_filename, media_error, status, error_message, occurred_at";
+  "id, wa_message_id, reply_to_wa_message_id, origin_label, direction, message_type, body, template_name, media_id, media_mime_type, media_storage_path, media_filename, media_error, status, error_message, occurred_at";
 
 function toThreadMessage(row: MessageRow): WhatsAppThreadMessage {
   return readableMessage({
     id: row.id,
+    waMessageId: row.wa_message_id,
+    replyToWaMessageId: row.reply_to_wa_message_id,
+    originLabel: row.origin_label,
     direction: row.direction,
     messageType: row.message_type,
     body: row.body,

@@ -20,7 +20,7 @@ export function MessageContent({ message }: { message: WhatsAppThreadMessage }) 
   if (message.messageType === "media") {
     return (
       <span className="flex flex-col gap-1.5">
-        {message.mediaStoragePath ? (
+        {message.mediaStoragePath || (message.mediaId && !isOutbound) ? (
           // The bytes are ours now: fetched from Meta into the private
           // bucket and shown through a short-lived signed URL.
           <InboundMedia
@@ -51,9 +51,11 @@ export function MessageContent({ message }: { message: WhatsAppThreadMessage }) 
   }
 
   if (message.messageType === "template") {
+    // What was actually said, when we have it; the template's name is the small print above it.
     return (
-      <span>
-        <span className="text-xs uppercase opacity-70">Template: {message.templateName}</span>
+      <span className="flex flex-col gap-1">
+        <span className="text-[0.6875rem] uppercase opacity-60">Template · {message.templateName}</span>
+        {message.body && <FormattedText text={message.body} />}
       </span>
     );
   }

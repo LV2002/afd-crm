@@ -6,6 +6,7 @@ import { can, getCurrentUser, scopeFor } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { leads, whatsappMessages } from "@/lib/db/schema";
 import { createSignedUrl } from "@/lib/storage/attachments";
+import { downloadMessageMedia } from "@/lib/whatsapp/inbound-media";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -31,6 +32,9 @@ export async function getWhatsAppMediaUrl(
   const [row] = await db
     .select({
       storagePath: whatsappMessages.mediaStoragePath,
+      mediaId: whatsappMessages.mediaId,
+      mimeType: whatsappMessages.mediaMimeType,
+      attempts: whatsappMessages.mediaAttempts,
       leadId: whatsappMessages.leadId,
       leadCenterId: leads.centerId,
       leadAssignedTo: leads.assignedTo,
@@ -39,7 +43,8 @@ export async function getWhatsAppMediaUrl(
     .leftJoin(leads, eq(leads.id, whatsappMessages.leadId))
     .where(eq(whatsappMessages.id, messageId));
 
-  if (!row?.storagePath) return { error: "That file isn't here." };
+  if (!row) return { error: "That message isn't here." };
+  if (!row.storagePath && !row.mediaId) return { error: "That file isn't here." };
 
   if (!row.leadId) {
     if (!can(user, "whatsapp.campaign")) return { error: "That conversation isn't yours." };
@@ -57,6 +62,24 @@ export async function getWhatsAppMediaUrl(
   }
 
   const supabase = await createClient();
-  const url = await createSignedUrl(supabase, row.storagePath);
-  return url ? { url } : { error: "Could not open that file." };
+
+  // Not fetched from WhatsApp yet (a voice note or video that arrived since the last sweep, or
+  // one whose earlier attempt failed): fetch it now, so opening a message always works while
+  // WhatsApp still has the file. Done under this person's own session, after the checks above.
+  let path = row.storagePath;
+  if (!path) {
+    const outcome = await downloadMessageMedia(
+      { id: messageId, mediaId: row.mediaId, mediaMimeType: row.mimeType, leadId: row.leadId, attempts: row.attempts },
+      { supabase },
+    );
+    if (!outcome.ok) {
+      return { error: `Could not get it from WhatsApp${outcome.reason ? `: ${outcome.reason}` : "."} WhatsApp only keeps a file for 30 days.` };
+    }
+    const [fresh] = await db.select({ path: whatsappMessages.mediaStoragePath }).from(whatsappMessages).where(eq(whatsappMessages.id, messageId));
+    path = fresh?.path ?? null;
+  }
+  if (!path) return { error: "That file isn't here." };
+
+  const url = await createSignedUrl(supabase, path);
+  return url ? { url } : { error: "Could not open that file. If this keeps happening, tell an admin (storage access)." };
 }

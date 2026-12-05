@@ -9306,3 +9306,9 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 - Chats → Auto replies & rules: "Don't send a number the same template again within N days" (default 90, 0 = off). Broadcast composer: "Send it again even to people who already got it".
 - Migration 0156 (idempotent; backfills from past broadcasts and the chat history). Stacked on the profile-form-databases branch (#184) because both add migrations.
 - Not covered: sends that are not template messages (free-form replies inside a conversation are free and are not deduped), and a person's own manual template send is recorded but not blocked.
+
+## WhatsApp chat: media opens, what we sent is shown, replies show what they answer (2026-12-05)
+- Migration 0157: storage policies for `whatsapp/…` media (the cause of "could not load"), `reply_to_wa_message_id` and `origin_label` on `whatsapp_messages`, backfill of past broadcast sends into chats.
+- Voice notes are fetched straight away; opening a not-yet-fetched file fetches it (under the person's session); the real error is shown instead of a generic one.
+- Broadcast, lead-automation and database-automation template messages are recorded in the chat with their wording and a Broadcast/Automation label. A reply shows the message it answers.
+- Not verified locally: the storage policies (a plain Postgres has no Storage); check a photo and a voice note after deploy.

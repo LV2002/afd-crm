@@ -95,6 +95,10 @@ export const whatsappMessages = pgTable(
     numberId: uuid("number_id").references(() => whatsappNumbers.id, { onDelete: "set null" }),
     direction: interactionDirectionEnum("direction").notNull(),
     waMessageId: text("wa_message_id"),
+    /** The wa_message_id of the message this one answers, when they replied to a specific one (swipe-reply or a button on a template). */
+    replyToWaMessageId: text("reply_to_wa_message_id"),
+    /** Where a message we sent came from: "Broadcast · <name>" or "Automation · <name>". Null for one a person typed. */
+    originLabel: text("origin_label"),
     fromPhone: text("from_phone").notNull(),
     toPhone: text("to_phone").notNull(),
     messageType: whatsappMessageTypeEnum("message_type").notNull().default("text"),

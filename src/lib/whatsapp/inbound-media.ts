@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { and, asc, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
@@ -109,7 +110,14 @@ export async function downloadMessageMedia(message: {
   mediaMimeType: string | null;
   leadId: string | null;
   attempts: number;
-}): Promise<DownloadOutcome> {
+},
+/**
+ * Whose storage session writes the file. The webhook and the cron sweep have no user and pass
+ * nothing (the service-role client). A person opening a message passes their own client, so the
+ * bucket's own policy decides, and the service-role key never runs for a browser session.
+ */
+options: { supabase?: SupabaseClient } = {},
+): Promise<DownloadOutcome> {
   if (!message.mediaId) return { ok: false, reason: "No media on this message." };
 
   const { access_token: accessToken } = await getIntegrationCredentials("whatsapp", [
@@ -148,7 +156,7 @@ export async function downloadMessageMedia(message: {
     // than being dropped.
     const path = `whatsapp/${message.leadId ?? "unmatched"}/${message.id}/${filename}`;
 
-    const supabase = createServiceRoleClient();
+    const supabase = options.supabase ?? createServiceRoleClient();
     const { error } = await supabase.storage
       .from(ATTACHMENTS_BUCKET)
       .upload(path, bytes, { contentType: mimeType, upsert: true });
@@ -195,7 +203,10 @@ async function markFailed(id: string, reason: string, attempts?: number): Promis
  */
 export function worthFetchingInline(mimeType: string | null, declaredSize?: number): boolean {
   if (declaredSize && declaredSize > INLINE_LIMIT_BYTES) return false;
-  return (mimeType ?? "").startsWith("image/");
+  // A voice note is a few hundred kilobytes and, like a photo, is the message: somebody cannot
+  // answer one without hearing it. Video and documents wait for the sweep or for a click.
+  const type = mimeType ?? "";
+  return type.startsWith("image/") || type.startsWith("audio/");
 }
 
 /**
