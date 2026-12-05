@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 
@@ -83,15 +84,37 @@ async function soft<T>(what: string, fallback: T, run: () => Promise<T>): Promis
   }
 }
 
-export default async function WhatsAppFlowPage(props: { params: Promise<{ id: string }> }) {
+type PeopleFilter = "all" | "delivered" | "problem" | "nofeedback";
+const PEOPLE_FILTERS: Array<{ key: PeopleFilter; label: string }> = [
+  { key: "all", label: "Everyone" },
+  { key: "delivered", label: "Delivered" },
+  { key: "problem", label: "Did not get through" },
+  { key: "nofeedback", label: "No report yet" },
+];
+const PEOPLE_PAGE = 100;
+
+export default async function WhatsAppFlowPage(props: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   return guardPage("page:whatsapp/flows/[id]", () => renderFlowPage(props));
 }
 
-async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
+async function renderFlowPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getCurrentUser();
   if (!user || !can(user, "whatsapp.campaign")) return <AccessDenied />;
 
   const { id } = await params;
+  const query = await searchParams;
+  const asked = typeof query.show === "string" ? query.show : "";
+  const peopleFilter: PeopleFilter = PEOPLE_FILTERS.some((f) => f.key === asked) ? (asked as PeopleFilter) : "all";
+  const peoplePage = Math.max(1, Number(typeof query.page === "string" ? query.page : 1) || 1);
 
   const [flow] = await db
     .select()
@@ -105,6 +128,18 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
   // lead conditions, so none of that is read for it. Everything else is read at
   // the same time, not one thing after another.
   const none = <T,>(): Promise<T[]> => Promise.resolve([]);
+  // What Meta last said about a run's message, and the filters over it. One definition, used for the
+  // rows, the filter counts and the where clause, so they cannot disagree.
+  const lastDelivery = sql`(select e.kind from whatsapp_flow_run_events e where e.run_id = ${whatsappFlowRuns.id} and e.kind in ('delivered','read','delivery_failed') order by e.created_at desc limit 1)`;
+  const wasSent = sql`exists (select 1 from whatsapp_flow_run_events e where e.run_id = ${whatsappFlowRuns.id} and e.kind = 'sent')`;
+  const peopleWhere =
+    peopleFilter === "delivered"
+      ? sql`${lastDelivery} in ('delivered','read')`
+      : peopleFilter === "problem"
+        ? sql`(${lastDelivery} = 'delivery_failed' or ${whatsappFlowRuns.status} in ('failed','stopped'))`
+        : peopleFilter === "nofeedback"
+          ? sql`(${lastDelivery} is null and ${wasSent})`
+          : undefined;
   const [stepRows, temperatureOptions, centerRows, templateResult, runRows, ruleOptions, people, labelRows, rates, listRows] =
     await Promise.all([
       db
@@ -137,9 +172,10 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
         .from(whatsappFlowRuns)
         .leftJoin(leads, eq(leads.id, whatsappFlowRuns.leadId))
         .leftJoin(contacts, eq(contacts.id, whatsappFlowRuns.contactId))
-        .where(eq(whatsappFlowRuns.flowId, id))
+        .where(and(eq(whatsappFlowRuns.flowId, id), peopleWhere))
         .orderBy(desc(whatsappFlowRuns.startedAt))
-        .limit(25),
+        .limit(PEOPLE_PAGE)
+        .offset((peoplePage - 1) * PEOPLE_PAGE),
       forDatabase ? Promise.resolve<RuleOptions>({ users: [], centers: [], optionsByField: {}, fields: [] }) : loadRuleOptions(supabase),
       forDatabase
         ? none<{ id: string; name: string }>()
@@ -202,6 +238,23 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
   }
 
   const tracking = await soft("tracking", null, () => flowTracking(flow.id, 7));
+  // How many people are in each group, for the filter buttons and the live count.
+  const groupCounts = await soft(
+    "people-counts",
+    { all: 0, delivered: 0, problem: 0, nofeedback: 0, live: 0 },
+    async () => {
+      const [row] = [
+        ...(await db.execute<{ all: number; delivered: number; problem: number; nofeedback: number; live: number }>(sql`
+          select count(*)::int as "all",
+            count(*) filter (where ${lastDelivery} in ('delivered','read'))::int as delivered,
+            count(*) filter (where ${lastDelivery} = 'delivery_failed' or ${whatsappFlowRuns.status} in ('failed','stopped'))::int as problem,
+            count(*) filter (where ${lastDelivery} is null and ${wasSent})::int as nofeedback,
+            count(*) filter (where ${whatsappFlowRuns.status} in ('running','waiting'))::int as live
+          from ${whatsappFlowRuns} where ${whatsappFlowRuns.flowId} = ${flow.id}`)),
+      ];
+      return row;
+    },
+  );
 
   const steps: FlowStep[] = stepRows.map((row) => ({
     id: row.id,
@@ -253,7 +306,6 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
     labels: labelRows.map((l) => ({ value: l.id, label: l.name })),
   };
 
-  const liveRuns = runRows.filter((run) => run.status === "running" || run.status === "waiting");
 
   const triggerConfig = (flow.triggerConfig ?? {}) as Record<string, unknown>;
 
@@ -287,7 +339,7 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
 
       {tracking && <TrackingPanel tracking={tracking} isActive={flow.isActive} />}
 
-      <FlowControls flowId={flow.id} isActive={flow.isActive} liveRuns={liveRuns.length} />
+      <FlowControls flowId={flow.id} isActive={flow.isActive} liveRuns={groupCounts.live} />
 
       {autoStart && <AutoStartPanel {...autoStart} />}
 
@@ -367,8 +419,19 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
 
       <section className="flex flex-col gap-3">
         <h3 className="text-sm font-semibold">Who has been through it</h3>
+        <div className="flex flex-wrap gap-2 text-sm">
+          {PEOPLE_FILTERS.map((f) => (
+            <Link
+              key={f.key}
+              href={f.key === "all" ? `/whatsapp/flows/${id}` : `/whatsapp/flows/${id}?show=${f.key}`}
+              className={`rounded-full border px-3 py-1 ${f.key === peopleFilter ? "border-foreground bg-foreground text-background" : f.key === "problem" && groupCounts.problem > 0 ? "border-destructive/50 text-destructive" : "text-muted-foreground hover:bg-accent/50"}`}
+            >
+              {f.label} <span className="opacity-70">({groupCounts[f.key].toLocaleString("en-IN")})</span>
+            </Link>
+          ))}
+        </div>
         {runRows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nobody yet.</p>
+          <p className="text-sm text-muted-foreground">{peopleFilter === "all" ? "Nobody yet." : "Nobody in this group."}</p>
         ) : (
           <Table>
             <TableHeader>
@@ -418,6 +481,23 @@ async function renderFlowPage({ params }: { params: Promise<{ id: string }> }) {
               ))}
             </TableBody>
           </Table>
+        )}
+        {groupCounts[peopleFilter] > PEOPLE_PAGE && (
+          <div className="flex items-center gap-3 text-sm">
+            {peoplePage > 1 && (
+              <Link href={`/whatsapp/flows/${id}?${new URLSearchParams({ ...(peopleFilter !== "all" ? { show: peopleFilter } : {}), page: String(peoplePage - 1) })}`} className="underline">
+                ← Previous
+              </Link>
+            )}
+            <span className="text-muted-foreground">
+              Page {peoplePage} of {Math.ceil(groupCounts[peopleFilter] / PEOPLE_PAGE)}
+            </span>
+            {peoplePage * PEOPLE_PAGE < groupCounts[peopleFilter] && (
+              <Link href={`/whatsapp/flows/${id}?${new URLSearchParams({ ...(peopleFilter !== "all" ? { show: peopleFilter } : {}), page: String(peoplePage + 1) })}`} className="underline">
+                Next →
+              </Link>
+            )}
+          </div>
         )}
       </section>
 

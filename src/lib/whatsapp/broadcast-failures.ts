@@ -43,7 +43,8 @@ export async function broadcastFailureReasons(
     .from("whatsapp_broadcast_recipients")
     .select("broadcast_id, error_message")
     .in("broadcast_id", broadcastIds)
-    .eq("status", "failed")
+    // Refused when we tried to send it, or accepted by Meta and then not delivered.
+    .or("status.eq.failed,failed_at.not.is.null")
     .not("error_message", "is", null)
     .returns<Array<{ broadcast_id: string; error_message: string | null }>>();
 

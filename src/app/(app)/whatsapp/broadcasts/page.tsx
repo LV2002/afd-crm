@@ -106,7 +106,12 @@ export default async function WhatsAppBroadcastsPage() {
           <TableBody>
             {broadcasts.map((b) => (
               <TableRow key={b.id}>
-                <TableCell className="font-medium">{b.name}</TableCell>
+                <TableCell className="font-medium">
+                  <Link href={`/whatsapp/broadcasts/${b.id}`} className="underline-offset-2 hover:underline">
+                    {b.name}
+                  </Link>
+                  <p className="text-xs font-normal text-muted-foreground">See who got it</p>
+                </TableCell>
                 <TableCell>
                   {b.template_name}
                   {b.template_name_b && <p className="text-xs text-muted-foreground">A/B test with {b.template_name_b}</p>}

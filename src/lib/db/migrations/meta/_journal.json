@@ -1107,6 +1107,13 @@
       "when": 1798293608000,
       "tag": "0157_whatsapp_media_access_and_sent_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "7",
+      "when": 1798380008000,
+      "tag": "0158_broadcast_delivery_failures",
+      "breakpoints": true
     }
   ]
 }
