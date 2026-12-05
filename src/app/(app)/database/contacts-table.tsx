@@ -6,9 +6,10 @@ import { useState, useTransition } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-import { moveContactsToLeads, revealContactPhone, type PromoteRowResult } from "./actions";
+import { changeListMembership, moveContactsToLeads, revealContactPhone, type ListChange, type PromoteRowResult } from "./actions";
 
 export interface ContactRow {
   id: string;
@@ -25,28 +26,72 @@ export interface ContactRow {
   match: { leadId: string; leadNumber: number; counsellor: string | null } | null;
 }
 
+export interface ListOption {
+  id: string;
+  name: string;
+  /** Filled in automatically from profile forms: people can leave it but not be put on it by hand. */
+  automatic: boolean;
+}
+
 export function ContactsTable({
   rows,
   canPromote,
   canReveal,
   canManage,
+  lists = [],
+  currentList = null,
 }: {
   rows: ContactRow[];
   canPromote: boolean;
   canReveal: boolean;
   canManage: boolean;
+  lists?: ListOption[];
+  /** The list being viewed, when one is chosen: what "remove" and "move" take people off. */
+  currentList?: { id: string; name: string } | null;
 }) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [report, setReport] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [target, setTarget] = useState("");
+  const [listReport, setListReport] = useState<string | null>(null);
 
   // Only people who can be acted on are tickable: not already linked, and
   // with a phone number, which a lead requires.
   const tickable = rows.filter((r) => !r.linked && r.hasPhone);
+  // Moving into the leads only applies to the ticked people who can be moved.
   const selected = tickable.filter((r) => picked.has(r.id));
   const mergeCount = selected.filter((r) => r.match).length;
+  // For the list tools anybody on the page can be ticked, a lead or not.
+  const everyone = rows.filter((r) => picked.has(r.id));
+  const canTick = canPromote || canManage;
+  const targets = lists.filter((l) => !l.automatic && l.id !== currentList?.id);
+
+  function changeLists(mode: ListChange) {
+    setListReport(null);
+    const ids = everyone.map((r) => r.id);
+    const base = { contactIds: ids, mode, fromListId: currentList?.id ?? null, toListId: target || null };
+    startTransition(async () => {
+      // First ask what it would do: consent and automations matter before the fact, not after.
+      const check = await changeListMembership({ ...base, dryRun: true });
+      if (check.error) return setListReport(check.error);
+      const p = check.preview;
+      const toName = lists.find((l) => l.id === target)?.name;
+      const warnings: string[] = [];
+      if (p && p.noConsentYet > 0 && toName) warnings.push(`${p.noConsentYet} of them are not on any list marked as agreed to WhatsApp. Putting them on “${toName}” says they agreed.`);
+      if (p && p.watchedBy.length > 0) warnings.push(`Anyone newly added will get the first message of: ${p.watchedBy.join(", ")}.`);
+      if (p?.fromIsAutomatic) warnings.push("The list you are taking them off fills itself from profile forms, so active students may be put back within the hour.");
+      const what = mode === "remove" ? `Take ${ids.length} off “${currentList?.name}”` : mode === "move" ? `Move ${ids.length} from “${currentList?.name}” to “${toName}”` : `Add ${ids.length} to “${toName}”`;
+      if (!window.confirm(`${what}?${warnings.length ? `\n\n${warnings.join("\n\n")}` : "\n\nNobody is deleted from the database."}`)) return;
+      const done = await changeListMembership({ ...base, confirmed: true });
+      setListReport(done.error ?? done.success ?? null);
+      if (!done.error) {
+        setPicked(new Set());
+        router.refresh();
+      }
+    });
+  }
 
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -85,6 +130,36 @@ export function ContactsTable({
 
   return (
     <div className="flex flex-col gap-3">
+      {canManage && everyone.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
+          <span className="text-sm">{everyone.length} selected</span>
+          {currentList && (
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => changeLists("remove")}>
+              Remove from {currentList.name}
+            </Button>
+          )}
+          <Combobox
+            options={targets.map((l) => ({ value: l.id, label: l.name }))}
+            value={target}
+            onChange={setTarget}
+            placeholder="Choose another list"
+            searchPlaceholder="Type a list name…"
+            size="sm"
+            className="w-64"
+          />
+          {currentList && (
+            <Button size="sm" disabled={pending || !target} onClick={() => changeLists("move")}>
+              Move to it
+            </Button>
+          )}
+          <Button size="sm" variant="outline" disabled={pending || !target} onClick={() => changeLists("add")}>
+            Also add to it
+          </Button>
+          {listReport && <span className="basis-full text-sm text-muted-foreground">{listReport}</span>}
+        </div>
+      )}
+      {canManage && everyone.length === 0 && listReport && <p className="text-sm text-muted-foreground">{listReport}</p>}
+
       {canPromote && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
           <span className="text-sm">
@@ -103,7 +178,16 @@ export function ContactsTable({
       <Table>
         <TableHeader>
           <TableRow>
-            {canPromote && <TableHead className="w-8" />}
+            {canTick && (
+              <TableHead className="w-8">
+                <input
+                  type="checkbox"
+                  aria-label="Select everybody on this page"
+                  checked={rows.length > 0 && rows.every((r) => picked.has(r.id))}
+                  onChange={(event) => setPicked(event.target.checked ? new Set(rows.map((r) => r.id)) : new Set())}
+                />
+              </TableHead>
+            )}
             <TableHead>Name</TableHead>
             <TableHead>Phone</TableHead>
             <TableHead>Class</TableHead>
@@ -118,12 +202,11 @@ export function ContactsTable({
             const actionable = !r.linked && r.hasPhone;
             return (
               <TableRow key={r.id}>
-                {canPromote && (
+                {canTick && (
                   <TableCell>
                     <input
                       type="checkbox"
                       aria-label={`Select ${r.name}`}
-                      disabled={!actionable}
                       checked={picked.has(r.id)}
                       onChange={() => toggle(r.id)}
                     />

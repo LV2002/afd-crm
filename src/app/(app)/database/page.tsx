@@ -55,10 +55,10 @@ export default async function DatabasePage({
 
   const { data: listRows } = await supabase
     .from("contact_lists")
-    .select("id, name")
+    .select("id, name, auto_role")
     .is("archived_at", null)
     .order("name")
-    .returns<Array<{ id: string; name: string }>>();
+    .returns<Array<{ id: string; name: string; auto_role: string | null }>>();
   const lists = listRows ?? [];
   const listName = new Map(lists.map((l) => [l.id, l.name]));
 
@@ -171,6 +171,8 @@ export default async function DatabasePage({
         canPromote={can(user, "contact.promote") && can(user, "lead.create")}
         canReveal={can(user, "lead.reveal_phone")}
         canManage={can(user, "contact.manage")}
+        lists={lists.map((l) => ({ id: l.id, name: l.name, automatic: l.auto_role === "students" || l.auto_role === "parents" }))}
+        currentList={listFilter ? (lists.find((l) => l.id === listFilter) ?? null) : null}
       />
 
       {lastPage > 1 && (
