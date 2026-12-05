@@ -16,10 +16,18 @@ const REPLY_WINDOW_DAYS = 7;
  * Never throws into the webhook: a funnel is a report, not a reason to
  * make Meta retry.
  */
-export async function applyBroadcastStatus(waMessageId: string, status: string): Promise<void> {
+export async function applyBroadcastStatus(waMessageId: string, status: string, failure?: string | null): Promise<void> {
   try {
-    if (status !== "delivered" && status !== "read") return;
     const now = new Date();
+    if (status === "failed") {
+      // Meta accepted it, then could not deliver it. Keep the reason: it is the answer to "why".
+      await db
+        .update(whatsappBroadcastRecipients)
+        .set({ failedAt: now, errorMessage: failure ?? "Meta could not deliver this message.", updatedAt: now })
+        .where(and(eq(whatsappBroadcastRecipients.waMessageId, waMessageId), isNull(whatsappBroadcastRecipients.deliveredAt)));
+      return;
+    }
+    if (status !== "delivered" && status !== "read") return;
     await db
       .update(whatsappBroadcastRecipients)
       .set(

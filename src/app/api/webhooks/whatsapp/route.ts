@@ -434,19 +434,17 @@ export async function POST(request: Request) {
               errorMessage: status.errors?.[0]?.title ?? status.errors?.[0]?.message ?? null,
             })
             .where(eq(whatsappMessages.waMessageId, status.id));
-          // Broadcast funnel: how far did this recipient's message get.
-          await applyBroadcastStatus(status.id, status.status);
+          // The reason Meta gave when it could not deliver, in words somebody can act on.
+          const failure = status.errors?.[0];
+          const failureText = failure
+            ? `${describeDeliveryError(failure.code, failure.title ?? failure.message)}${failure.error_data?.details ? ` — Meta says: ${failure.error_data.details}` : ""}`
+            : null;
+          // Broadcast funnel: how far did this recipient's message get, and why not further.
+          await applyBroadcastStatus(status.id, status.status, failureText);
           // What Meta billed it as, for the spend page.
           await recordMessageSpend(status.id, status.pricing);
           // An automation that sent it: show delivery (or the exact failure) on its run.
-          const failure = status.errors?.[0];
-          await recordFlowDelivery(
-            status.id,
-            status.status,
-            failure
-              ? `${describeDeliveryError(failure.code, failure.title ?? failure.message)}${failure.error_data?.details ? ` — Meta says: ${failure.error_data.details}` : ""}`
-              : null,
-          );
+          await recordFlowDelivery(status.id, status.status, failureText);
 
           await db
             .update(webhookEvents)
