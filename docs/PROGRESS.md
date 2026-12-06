@@ -9315,3 +9315,8 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 
 ## Remove / move people between lists (2026-12-05)
 - Database → Contacts: tick people (select-all too) → Remove from this list / Move to another / Also add to another. A person's page lists their lists with a remove button each and an "Add to another list". Confirmation shows consent and automation effects first. `changeListMembership`; tests/database-list-changes.spec.ts.
+
+## Who got the message, and why not (2026-12-05)
+- Broadcasts: each broadcast opens a per-person page with filters, results, reasons, paging and a CSV download (audited; masked numbers unless allowed). Delivery failures that Meta reports after accepting a message are now recorded on the recipient (migration 0158, with backfill) and counted in the failure reasons.
+- Automations: the people table has filters (everyone / delivered / did not get through / no report yet), counts and paging.
+- Not done: a per-person page and CSV for automations (they have filters and paging, not a download).

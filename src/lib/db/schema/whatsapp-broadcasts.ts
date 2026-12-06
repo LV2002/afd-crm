@@ -173,6 +173,8 @@ export const whatsappBroadcastRecipients = pgTable(
     readAt: timestamp("read_at", { withTimezone: true }),
     /** First reply after the send, filled by the inbound handler. */
     repliedAt: timestamp("replied_at", { withTimezone: true }),
+    /** Meta accepted it and then could not deliver it; the reason is in `errorMessage`. */
+    failedAt: timestamp("failed_at", { withTimezone: true }),
     ...timestamps(),
   },
   (t) => [
