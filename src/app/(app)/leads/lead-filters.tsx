@@ -128,6 +128,30 @@ export function LeadFilters({
           onChange={(value) => updateParams({ created_to: value, created_month: "" })}
         />
 
+        <span className="ml-2 text-xs font-medium text-muted-foreground" title="The day the admission was confirmed, however old the inquiry">
+          Admitted
+        </span>
+        <Combobox
+          className="w-40"
+          size="sm"
+          value={searchParams.get("admitted_month") ?? ""}
+          onChange={(value) => updateParams({ admitted_month: value, admitted_from: "", admitted_to: "" })}
+          options={months}
+          placeholder="Any month"
+          searchPlaceholder="Type a month…"
+          clearable
+        />
+        <DateInput
+          label="from"
+          value={searchParams.get("admitted_from") ?? ""}
+          onChange={(value) => updateParams({ admitted_from: value, admitted_month: "" })}
+        />
+        <DateInput
+          label="to"
+          value={searchParams.get("admitted_to") ?? ""}
+          onChange={(value) => updateParams({ admitted_to: value, admitted_month: "" })}
+        />
+
         <span className="ml-2 text-xs font-medium text-muted-foreground">Follow-up</span>
         <Combobox
           className="w-44"

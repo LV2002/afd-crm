@@ -80,7 +80,7 @@ export function InsightControls({
 
         <div className="flex flex-col gap-1">
           <Label className="text-xs text-muted-foreground" htmlFor="insights-from">
-            Created from
+            From
           </Label>
           <Input
             id="insights-from"

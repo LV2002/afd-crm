@@ -22,6 +22,8 @@ export interface ReferralRow {
   admitted: boolean;
   /** `yyyy-MM-dd` in IST. */
   arrivedOn: string;
+  /** `yyyy-MM-dd` in IST of the day the admission was confirmed, or null. */
+  admittedOn?: string | null;
 }
 
 export interface ReferralSummary {
@@ -134,23 +136,33 @@ export interface ReferralMonth {
  * a quiet month look like a closed one.
  */
 export function referralsByMonth(rows: ReferralRow[]): ReferralMonth[] {
-  const byMonth = new Map<string, ReferralRow[]>();
+  const byMonth = new Map<string, { arrived: ReferralRow[]; admittedReferred: number }>();
+  const slot = (month: string) => {
+    const existing = byMonth.get(month);
+    if (existing) return existing;
+    const created = { arrived: [] as ReferralRow[], admittedReferred: 0 };
+    byMonth.set(month, created);
+    return created;
+  };
   for (const row of rows) {
-    const month = row.arrivedOn.slice(0, 7);
-    const bucket = byMonth.get(month);
-    if (bucket) bucket.push(row);
-    else byMonth.set(month, [row]);
+    // Leads are counted in the month they arrived...
+    slot(row.arrivedOn.slice(0, 7)).arrived.push(row);
+    // ...and an admission in the month it was CONFIRMED (CLAUDE.md § The admission date rule), however
+    // long ago the inquiry came in. A month can therefore have referred admissions and no new leads.
+    if (row.admitted && row.referredByLeadId !== null && row.admittedOn) {
+      slot(row.admittedOn.slice(0, 7)).admittedReferred += 1;
+    }
   }
 
   return [...byMonth.entries()]
-    .map(([month, monthRows]) => {
-      const referred = monthRows.filter((row) => row.referredByLeadId !== null);
+    .map(([month, { arrived, admittedReferred }]) => {
+      const referred = arrived.filter((row) => row.referredByLeadId !== null);
       return {
         month,
-        leads: monthRows.length,
+        leads: arrived.length,
         referred: referred.length,
-        referredShare: share(referred.length, monthRows.length),
-        referredAdmissions: referred.filter((row) => row.admitted).length,
+        referredShare: share(referred.length, arrived.length),
+        referredAdmissions: admittedReferred,
       };
     })
     .sort((a, b) => a.month.localeCompare(b.month));

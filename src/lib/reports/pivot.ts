@@ -161,17 +161,34 @@ export function matchesFilter(field: PivotField, raw: unknown, filterValue: stri
 }
 
 /** Every filter must pass — the filter row reads as "and", the way a spreadsheet's does. */
-export function applyPivotFilters(
-  leads: PivotLead[],
+export function applyPivotFilters<T extends Pick<PivotLead, "values">>(
+  leads: T[],
   fields: PivotField[],
   filters: PivotFilters,
-): PivotLead[] {
+): T[] {
   const active = fields.filter((field) => (filters[field.key] ?? "").trim().length > 0);
   if (active.length === 0) return leads;
 
   return leads.filter((lead) =>
     active.every((field) => matchesFilter(field, lead.values[field.key], filters[field.key])),
   );
+}
+
+/**
+ * One admission, for the report period it was CONFIRMED in — never the period
+ * the lead enquired in (CLAUDE.md § The admission date rule). `values` are the
+ * lead's own variables (source, centre, counsellor…) so an old inquiry's
+ * admission still lands in the right row. A dimension that is itself a date
+ * ("Month") carries the day it was confirmed, so an admission is bucketed by
+ * the month it happened in.
+ */
+export interface PivotAdmission {
+  /** The lead's id, so the same filters that apply to leads apply to it. */
+  id: string;
+  temperature: string | null;
+  values: Record<string, unknown>;
+  /** The student has since left: kept in the count of admissions made, not counted as a win. */
+  dropped: boolean;
 }
 
 export interface PivotRow {
@@ -214,19 +231,34 @@ function outcomeOf(
 
 const NONE_DROPPED: ReadonlySet<string> = new Set<string>();
 
+/**
+ * `admissions`, when given, is where won and dropped come from: the admissions
+ * confirmed in the period, whenever the inquiry was. Without it the old reading
+ * applies (a lead's current status, counted in the lead's own period), which is
+ * kept only for callers that genuinely mean "of these leads".
+ */
 export function summarise(
   leads: PivotLead[],
   kindByTemperature: ReadonlyMap<string, string>,
   droppedLeadIds: ReadonlySet<string> = NONE_DROPPED,
+  admissions?: PivotAdmission[],
 ): PivotTotals {
   let won = 0;
   let lost = 0;
   let dropped = 0;
   for (const lead of leads) {
     const outcome = outcomeOf(lead, kindByTemperature, droppedLeadIds);
+    if (admissions) {
+      if (kindByTemperature.get(lead.temperature ?? "") === "lost" && !droppedLeadIds.has(lead.id)) lost += 1;
+      continue;
+    }
     if (outcome === "won") won += 1;
     if (outcome === "lost") lost += 1;
     if (outcome === "dropped") dropped += 1;
+  }
+  for (const admission of admissions ?? []) {
+    if (admission.dropped) dropped += 1;
+    else won += 1;
   }
   return { total: leads.length, won, lost, dropped };
 }
@@ -242,8 +274,21 @@ export function groupLeads(
   kindByTemperature: ReadonlyMap<string, string>,
   optionLabels: ReadonlyMap<string, string>,
   droppedLeadIds: ReadonlySet<string> = NONE_DROPPED,
+  admissions?: PivotAdmission[],
 ): PivotRow[] {
   const rows = new Map<string, PivotRow>();
+  const rowFor = (bucket: string): PivotRow => {
+    const row = rows.get(bucket) ?? {
+      bucket,
+      label: bucketLabel(field, bucket, optionLabels),
+      total: 0,
+      won: 0,
+      lost: 0,
+      dropped: 0,
+    };
+    rows.set(bucket, row);
+    return row;
+  };
 
   for (const lead of leads) {
     const buckets = bucketsFor(field, lead.values[field.key]);
@@ -251,19 +296,28 @@ export function groupLeads(
     const outcome = outcomeOf(lead, kindByTemperature, droppedLeadIds);
 
     for (const bucket of keys) {
-      const row = rows.get(bucket) ?? {
-        bucket,
-        label: bucketLabel(field, bucket, optionLabels),
-        total: 0,
-        won: 0,
-        lost: 0,
-        dropped: 0,
-      };
+      const row = rowFor(bucket);
       row.total += 1;
+      if (admissions) {
+        if (kindByTemperature.get(lead.temperature ?? "") === "lost" && !droppedLeadIds.has(lead.id)) row.lost += 1;
+        continue;
+      }
       if (outcome === "won") row.won += 1;
       if (outcome === "lost") row.lost += 1;
       if (outcome === "dropped") row.dropped += 1;
-      rows.set(bucket, row);
+    }
+  }
+
+  // Admissions are bucketed on their own: an admission from an October inquiry
+  // belongs to the row of the lead's source, centre or counsellor, and — when
+  // the breakdown is by month — to the month it was confirmed. That row may
+  // have had no new leads at all in the period, which is fine: it still had admissions.
+  for (const admission of admissions ?? []) {
+    const buckets = bucketsFor(field, admission.values[field.key]);
+    for (const bucket of buckets.length === 0 ? [NOT_SET] : buckets) {
+      const row = rowFor(bucket);
+      if (admission.dropped) row.dropped += 1;
+      else row.won += 1;
     }
   }
 
@@ -271,6 +325,7 @@ export function groupLeads(
     if (a.bucket === NOT_SET) return 1;
     if (b.bucket === NOT_SET) return -1;
     if (b.total !== a.total) return b.total - a.total;
+    if (b.won !== a.won) return b.won - a.won;
     return a.label.localeCompare(b.label);
   });
 }

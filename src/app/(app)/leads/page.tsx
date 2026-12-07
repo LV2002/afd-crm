@@ -108,6 +108,9 @@ export default async function LeadsPage({
     created_from: asParam(params.created_from),
     created_to: asParam(params.created_to),
     created_month: asParam(params.created_month),
+    admitted_from: asParam(params.admitted_from),
+    admitted_to: asParam(params.admitted_to),
+    admitted_month: asParam(params.admitted_month),
     followup_from: asParam(params.followup_from),
     followup_to: asParam(params.followup_to),
     followup: asParam(params.followup),
@@ -203,7 +206,8 @@ export default async function LeadsPage({
   ).join(", ");
   // The admission tiles filter on the lead's enrolment, which has to be
   // joined for the filter to reach it.
-  const tileSelect = tileKey && needsEnrolments(tileKey) ? ", enrolments!inner(sales_to_accounts_at, dropped_at)" : "";
+  const needsAdmissions = (tileKey && needsEnrolments(tileKey)) || dateFilters.admittedFrom !== null || dateFilters.admittedTo !== null;
+  const tileSelect = needsAdmissions ? ", enrolments!inner(sales_to_accounts_at, dropped_at)" : "";
 
   let query = supabase
     .from("leads")

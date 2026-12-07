@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, eq, getTableColumns, gte, inArray, isNull, lte } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { DatabaseZap } from "lucide-react";
 
@@ -20,6 +20,7 @@ import { getFieldSchema } from "@/lib/fields/get-field-schema";
 import { OPTION_BEARING_TYPES, resolveFieldOptions, type FieldOption } from "@/lib/fields/resolve-field-options";
 import { readFilterValues } from "@/lib/leads/apply-filters";
 import { createClient } from "@/lib/supabase/server";
+import { admissionsConfirmedBetween, istDayEnd, istDayStart } from "@/lib/reports/admission-date";
 import { aggregateByStatus } from "@/lib/reports/aggregate-leads";
 import {
   applyPivotFilters,
@@ -27,6 +28,7 @@ import {
   groupLeads,
   oversubscribed,
   summarise,
+  type PivotAdmission,
   type PivotField,
   type PivotLead,
 } from "@/lib/reports/pivot";
@@ -65,7 +67,7 @@ const QUERY_ATTEMPTS = 2;
 /** The one variable that isn't a field_definitions row but is the one everybody wants to trend on. */
 const CREATED_AT_DIMENSION: PivotField = {
   key: "created_at",
-  label: "Created (month)",
+  label: "Month",
   type: "datetime",
   isCore: true,
 };
@@ -232,8 +234,8 @@ export default async function InsightsPage({
   // Boundaries are Asia/Kolkata days, not UTC ones, because that is what
   // "leads created on the 3rd" means to everyone using this.
   const dateWhere = [
-    from ? gte(leads.createdAt, new Date(`${from}T00:00:00+05:30`)) : undefined,
-    to ? lte(leads.createdAt, new Date(`${to}T23:59:59.999+05:30`)) : undefined,
+    istDayStart(from) ? gte(leads.createdAt, istDayStart(from) as Date) : undefined,
+    istDayEnd(to) ? lte(leads.createdAt, istDayEnd(to) as Date) : undefined,
   ].filter((clause): clause is NonNullable<typeof clause> => clause !== undefined);
 
   // Only dimension columns are ever selected — see the module comment.
@@ -257,6 +259,7 @@ export default async function InsightsPage({
   if (needsCustom) selection.custom = leads.custom;
 
   let leadRows: Array<Record<string, unknown>>;
+  let admissionRows: Array<Record<string, unknown>>;
   let statusRows, centerRows, profileRows, droppedRows;
   try {
     leadRows = (await timedQuery("leads", () =>
@@ -264,6 +267,22 @@ export default async function InsightsPage({
         .select(selection)
         .from(leads)
         .where(and(scopeWhere, ...dateWhere)),
+    )) as Array<Record<string, unknown>>;
+    // THE ADMISSION DATE RULE: wins are the admissions CONFIRMED in this period, however old the
+    // inquiry. They are read from the enrolments themselves, joined to the lead for its source,
+    // centre and counsellor, and are not limited to leads that enquired in the period.
+    admissionRows = (await timedQuery("admissions", () =>
+      db
+        .select({
+          ...selection,
+          enrolmentId: enrolments.id,
+          confirmedAt: enrolments.salesToAccountsAt,
+          droppedAt: enrolments.droppedAt,
+          academicYear: enrolments.academicYear,
+        })
+        .from(enrolments)
+        .innerJoin(leads, eq(leads.id, enrolments.leadId))
+        .where(and(scopeWhere, admissionsConfirmedBetween(from, to))),
     )) as Array<Record<string, unknown>>;
     statusRows = await timedQuery("temperatures", () => loadTemperatureOptionsDirect());
     centerRows = await timedQuery("centers", () =>
@@ -353,19 +372,37 @@ export default async function InsightsPage({
     return { id: String(row.id), temperature: (row.temperature as string | null) ?? null, values };
   });
 
+  // One admission per row, each carrying its lead's variables. A date dimension ("Month") carries the
+  // day the admission was confirmed, so it lands in the month it happened in; the academic year is the
+  // enrolment's own.
+  const pivotAdmissions: PivotAdmission[] = admissionRows.map((row) => {
+    const custom = (row.custom ?? null) as Record<string, unknown> | null;
+    const values: Record<string, unknown> = {};
+    for (const field of dimensions) {
+      if (field.key === AFD_YEAR_KEY) values[field.key] = row.academicYear ?? null;
+      else if (field.key === CREATED_AT_DIMENSION.key) values[field.key] = row.confirmedAt ?? null;
+      else values[field.key] = field.isCore ? (row[`v_${field.key}`] ?? null) : (custom?.[field.key] ?? null);
+    }
+    return { id: String(row.id), temperature: (row.temperature as string | null) ?? null, values, dropped: row.droppedAt !== null };
+  });
+
   const kindByTemperature = new Map(statusRows.map((s) => [s.value, s.kind]));
   const droppedLeadIds = new Set(
     droppedRows.filter((row) => row.droppedAt !== null).map((row) => row.leadId),
   );
   const filtered = applyPivotFilters(pivotLeads, dimensions, filters);
-  const totals = summarise(filtered, kindByTemperature, droppedLeadIds);
+  const filteredAdmissions = applyPivotFilters(pivotAdmissions, dimensions, filters);
+  const totals = summarise(filtered, kindByTemperature, droppedLeadIds, filteredAdmissions);
   const rows = groupLeads(
     filtered,
     groupBy,
     kindByTemperature,
     labelsFor(groupBy.key),
     droppedLeadIds,
+    filteredAdmissions,
   );
+  // Where the leads that enquired in this period stand now. The "won" status is the one number that is
+  // NOT the same population: it shows the admissions confirmed in the period, as everywhere else.
   const statusBreakdown = aggregateByStatus(
     filtered.map((lead) => ({
       id: lead.id,
@@ -375,7 +412,7 @@ export default async function InsightsPage({
       firstTouchSource: null,
     })),
     statusRows,
-  );
+  ).map((status) => (status.kind === "won" ? { ...status, count: totals.won } : status));
 
   const controls: DimensionControl[] = dimensions.map((field) => ({
     field,
@@ -402,8 +439,8 @@ export default async function InsightsPage({
       />
 
       <section className="grid gap-4 sm:grid-cols-5">
-        <Stat label="Leads in view" value={String(totals.total)} />
-        <Stat label="Won" value={String(totals.won)} />
+        <Stat label="Leads (by enquiry date)" value={String(totals.total)} />
+        <Stat label="Admissions (by confirmation date)" value={String(totals.won)} />
         <Stat label="Lost" value={String(totals.lost)} />
         <Stat label="Dropped" value={String(totals.dropped)} />
         <Stat
@@ -412,11 +449,18 @@ export default async function InsightsPage({
         />
       </section>
 
+      <p className="-mt-4 max-w-3xl text-xs text-muted-foreground">
+        Leads are counted by the day they enquired. An admission is counted on the day it was
+        confirmed (marked Took admission), whenever the inquiry came in — so an admission confirmed
+        in this period counts here even if the inquiry was last year. Conversion is the admissions
+        confirmed in the period divided by the leads that came in during it.
+      </p>
+
       {totals.dropped > 0 && (
         <p className="-mt-4 text-xs text-muted-foreground">
-          {totals.dropped} student{totals.dropped === 1 ? " has" : "s have"} dropped out. They are
-          still counted as leads that came in, but they are no longer counted as conversions — so
-          the conversion rate here is what actually stuck.
+          {totals.dropped} admission{totals.dropped === 1 ? "" : "s"} confirmed in this period
+          {totals.dropped === 1 ? " has" : " have"} since dropped out. They are not counted as
+          admissions — so the conversion rate here is what actually stuck.
         </p>
       )}
 
@@ -445,7 +489,7 @@ export default async function InsightsPage({
                 <TableRow>
                   <TableHead>{groupBy.label}</TableHead>
                   <TableHead className="text-right">Leads</TableHead>
-                  <TableHead className="text-right">Won</TableHead>
+                  <TableHead className="text-right">Admissions</TableHead>
                   <TableHead className="text-right">Lost</TableHead>
                   <TableHead className="text-right">Dropped</TableHead>
                   <TableHead className="text-right">Conversion</TableHead>
@@ -477,7 +521,8 @@ export default async function InsightsPage({
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-medium">By temperature</h2>
         <p className="text-sm text-muted-foreground">
-          The same filtered set, by where each lead stands right now.
+          The leads that enquired in this period, by where each stands right now. Took admission shows
+          the admissions confirmed in the period, as everywhere else.
         </p>
         <FunnelChart data={statusBreakdown} />
       </section>
