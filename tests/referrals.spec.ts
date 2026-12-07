@@ -111,7 +111,7 @@ describe("topReferrers", () => {
 describe("referralsByMonth", () => {
   it("buckets by the arrival month in order, skipping empty months", () => {
     const months = referralsByMonth([
-      row({ leadId: "a", arrivedOn: "2026-03-31", referredByLeadId: "r1", admitted: true }),
+      row({ leadId: "a", arrivedOn: "2026-03-31", referredByLeadId: "r1", admitted: true, admittedOn: "2026-03-31" }),
       row({ leadId: "b", arrivedOn: "2026-03-01" }),
       row({ leadId: "c", arrivedOn: "2026-01-15", referredByLeadId: "r1" }),
     ]);
@@ -123,6 +123,27 @@ describe("referralsByMonth", () => {
       referredShare: 0.5,
       referredAdmissions: 1,
     });
+  });
+});
+
+describe("referralsByMonth: admissions are recognised on the day they were confirmed", () => {
+  it("counts a referred admission in the month it was confirmed, not the month the inquiry came in", () => {
+    const months = referralsByMonth([
+      // Enquired in October, confirmed in December.
+      row({ leadId: "a", arrivedOn: "2026-10-18", referredByLeadId: "r1", admitted: true, admittedOn: "2026-12-05" }),
+      row({ leadId: "b", arrivedOn: "2026-12-01" }),
+    ]);
+    expect(months.map((m) => [m.month, m.leads, m.referredAdmissions])).toEqual([
+      ["2026-10", 1, 0],
+      ["2026-12", 1, 1],
+    ]);
+  });
+
+  it("shows a month that had admissions and no new leads", () => {
+    const months = referralsByMonth([
+      row({ leadId: "a", arrivedOn: "2026-01-10", referredByLeadId: "r1", admitted: true, admittedOn: "2026-03-02" }),
+    ]);
+    expect(months.find((m) => m.month === "2026-03")).toMatchObject({ leads: 0, referredAdmissions: 1 });
   });
 });
 

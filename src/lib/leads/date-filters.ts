@@ -33,6 +33,13 @@ export interface LeadDateFilterParams {
   created_to?: string;
   /** `yyyy-MM` — a whole month, and the easier thing to click than two dates. */
   created_month?: string;
+  /**
+   * The day the admission was CONFIRMED (marked Took admission), not the day the lead enquired
+   * (CLAUDE.md § The admission date rule). Same shapes as `created_*`.
+   */
+  admitted_from?: string;
+  admitted_to?: string;
+  admitted_month?: string;
   followup_from?: string;
   followup_to?: string;
   /**
@@ -47,6 +54,9 @@ export interface LeadDateFilters {
   /** Half-open: `createdFrom <= created_at < createdTo`. */
   createdFrom: Date | null;
   createdTo: Date | null;
+  /** Half-open, on `enrolments.sales_to_accounts_at`. Needs the enrolments joined in. */
+  admittedFrom: Date | null;
+  admittedTo: Date | null;
   followupFrom: Date | null;
   followupTo: Date | null;
   /** True when the filter is "has no follow-up booked", which is a null check, not a range. */
@@ -120,6 +130,16 @@ export function parseLeadDateFilters(
     }
   }
 
+  let admittedFrom: Date | null = null;
+  let admittedTo: Date | null = null;
+  if (params.admitted_month && MONTH.test(params.admitted_month)) {
+    admittedFrom = startOfMonth(params.admitted_month);
+    admittedTo = startOfMonth(shiftMonth(params.admitted_month, 1));
+  } else {
+    if (params.admitted_from && DATE.test(params.admitted_from)) admittedFrom = startOfDay(params.admitted_from);
+    if (params.admitted_to && DATE.test(params.admitted_to)) admittedTo = addDays(startOfDay(params.admitted_to), 1);
+  }
+
   let followupFrom: Date | null = null;
   let followupTo: Date | null = null;
   let followupMissing = false;
@@ -156,6 +176,8 @@ export function parseLeadDateFilters(
   return {
     createdFrom,
     createdTo,
+    admittedFrom,
+    admittedTo,
     followupFrom,
     followupTo,
     followupMissing,
@@ -163,6 +185,8 @@ export function parseLeadDateFilters(
     active:
       createdFrom !== null ||
       createdTo !== null ||
+      admittedFrom !== null ||
+      admittedTo !== null ||
       followupFrom !== null ||
       followupTo !== null ||
       followupMissing,
@@ -189,6 +213,13 @@ export function applyLeadDateFilters<Q extends RangeQuery>(query: Q, filters: Le
   let next = query;
   if (filters.createdFrom) next = next.gte("created_at", filters.createdFrom.toISOString());
   if (filters.createdTo) next = next.lt("created_at", filters.createdTo.toISOString());
+  // Admissions are recognised on the day they were confirmed, however old the inquiry. The page joins
+  // the enrolments in (`enrolments!inner`) whenever one of these is set. A dropped admission is not one.
+  if (filters.admittedFrom || filters.admittedTo) {
+    if (filters.admittedFrom) next = next.gte("enrolments.sales_to_accounts_at", filters.admittedFrom.toISOString());
+    if (filters.admittedTo) next = next.lt("enrolments.sales_to_accounts_at", filters.admittedTo.toISOString());
+    next = next.is("enrolments.dropped_at", null);
+  }
   if (filters.followupMissing) {
     next = next.is("next_followup_at", null);
   } else {

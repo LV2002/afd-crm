@@ -59,6 +59,17 @@ export interface CentreRow {
   lost: number;
 }
 
+/**
+ * One admission confirmed in the period (CLAUDE.md § The admission date rule):
+ * who owns the lead now, and which centre it belongs to. Passed to the
+ * scorecards so "won" is the admissions confirmed in the period, not the
+ * current status of leads that happened to enquire in it.
+ */
+export interface AdmissionOwner {
+  assignedTo: string | null;
+  centerId: string | null;
+}
+
 const UNKNOWN_SOURCE = "Unknown";
 
 export function aggregateLeadsBySource(leads: ReportLead[]): SourceCount[] {
@@ -97,58 +108,68 @@ export function aggregateByStatus(leads: ReportLead[], statuses: StatusInfo[]): 
     }));
 }
 
-/** Leads with no owner (`assignedTo` null — the orphan queue's territory, Phase 2) are excluded: there's no counsellor to score. */
+/**
+ * Leads with no owner (`assignedTo` null — the orphan queue's territory, Phase 2) are excluded: there's no counsellor to score.
+ *
+ * `admissions`, when given, is where `won` comes from: the admissions confirmed in the period,
+ * credited to whoever owns the lead, whenever the inquiry was. A counsellor can therefore have
+ * admissions and no new leads in the period.
+ */
 export function aggregateScorecard(
   leads: ReportLead[],
   statuses: StatusInfo[],
   nameById: ReadonlyMap<string, string>,
+  admissions?: AdmissionOwner[],
 ): ScorecardRow[] {
   const kindByValue = new Map(statuses.map((s) => [s.value, s.kind]));
   const rows = new Map<string, ScorecardRow>();
+  const rowFor = (ownerId: string): ScorecardRow => {
+    const row = rows.get(ownerId) ?? { ownerId, name: nameById.get(ownerId) ?? "Unknown", total: 0, won: 0, lost: 0 };
+    rows.set(ownerId, row);
+    return row;
+  };
 
   for (const lead of leads) {
     if (!lead.assignedTo) continue;
-    const row = rows.get(lead.assignedTo) ?? {
-      ownerId: lead.assignedTo,
-      name: nameById.get(lead.assignedTo) ?? "Unknown",
-      total: 0,
-      won: 0,
-      lost: 0,
-    };
+    const row = rowFor(lead.assignedTo);
     row.total += 1;
     const kind = lead.temperature ? kindByValue.get(lead.temperature) : undefined;
-    if (kind === "won") row.won += 1;
+    if (kind === "won" && !admissions) row.won += 1;
     if (kind === "lost") row.lost += 1;
-    rows.set(lead.assignedTo, row);
+  }
+  for (const admission of admissions ?? []) {
+    if (admission.assignedTo) rowFor(admission.assignedTo).won += 1;
   }
 
-  return Array.from(rows.values()).sort((a, b) => b.total - a.total);
+  return Array.from(rows.values()).sort((a, b) => b.total - a.total || b.won - a.won);
 }
 
-/** Leads with no centre are excluded — same reasoning as the scorecard's unowned leads. */
+/** Leads with no centre are excluded — same reasoning as the scorecard's unowned leads. `admissions` works as it does there. */
 export function aggregateCentrePerformance(
   leads: ReportLead[],
   statuses: StatusInfo[],
   nameById: ReadonlyMap<string, string>,
+  admissions?: AdmissionOwner[],
 ): CentreRow[] {
   const kindByValue = new Map(statuses.map((s) => [s.value, s.kind]));
   const rows = new Map<string, CentreRow>();
+  const rowFor = (centerId: string): CentreRow => {
+    const row = rows.get(centerId) ?? { centerId, name: nameById.get(centerId) ?? "Unknown", total: 0, won: 0, lost: 0 };
+    rows.set(centerId, row);
+    return row;
+  };
 
   for (const lead of leads) {
     if (!lead.centerId) continue;
-    const row = rows.get(lead.centerId) ?? {
-      centerId: lead.centerId,
-      name: nameById.get(lead.centerId) ?? "Unknown",
-      total: 0,
-      won: 0,
-      lost: 0,
-    };
+    const row = rowFor(lead.centerId);
     row.total += 1;
     const kind = lead.temperature ? kindByValue.get(lead.temperature) : undefined;
-    if (kind === "won") row.won += 1;
+    if (kind === "won" && !admissions) row.won += 1;
     if (kind === "lost") row.lost += 1;
-    rows.set(lead.centerId, row);
+  }
+  for (const admission of admissions ?? []) {
+    if (admission.centerId) rowFor(admission.centerId).won += 1;
   }
 
-  return Array.from(rows.values()).sort((a, b) => b.total - a.total);
+  return Array.from(rows.values()).sort((a, b) => b.total - a.total || b.won - a.won);
 }

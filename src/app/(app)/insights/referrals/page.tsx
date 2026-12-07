@@ -49,6 +49,7 @@ export default async function ReferralsPage() {
     referredByLeadId: lead.referredByLeadId,
     admitted: lead.admitted,
     arrivedOn: lead.arrivedOn,
+    admittedOn: lead.admittedOn,
   }));
 
   const summary = summariseReferrals(rows);

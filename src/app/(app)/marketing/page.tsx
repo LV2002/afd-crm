@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, max } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, max } from "drizzle-orm";
 import { DatabaseZap } from "lucide-react";
 import Link from "next/link";
 
@@ -16,6 +16,7 @@ import { can, getCurrentUser } from "@/lib/auth/session";
 import { db, isDatabaseUnreachable, isDeadlineExceeded, withDeadline } from "@/lib/db/client";
 import { adSpendDaily, enquiries, enrolments, leads, payments } from "@/lib/db/schema";
 import { formatINR } from "@/lib/format/currency";
+import { admissionsConfirmedBetween } from "@/lib/reports/admission-date";
 import {
   attributeLeads,
   combinePerformance,
@@ -300,11 +301,25 @@ export default async function MarketingPage({
     );
     const leadIds = leadRows.map((row) => row.id);
 
+    // An admission is an enrolment confirmed (marked Took admission) IN THIS PERIOD, however old the
+    // lead — the admission date rule. A dropped student is not a conversion, the same rule Insights uses.
+    const enrolmentRows = await timed("enrolments", () =>
+      db
+        .select({
+          id: enrolments.id,
+          leadId: enrolments.leadId,
+          netFeePaise: enrolments.netFeePaise,
+        })
+        .from(enrolments)
+        .where(and(admissionsConfirmedBetween(from, to), isNull(enrolments.droppedAt))),
+    );
+
     // First enquiry per lead decides the campaign. CLAUDE.md is explicit
     // that first-touch is never overwritten: the campaign that FOUND the
     // person earned the admission, even if they later filled in a form on
     // the website. Ordered ascending so the first row seen per lead wins.
-    const enquiryRows = leadIds.length
+    const everyLeadId = [...new Set([...leadIds, ...enrolmentRows.map((row) => row.leadId)])];
+    const enquiryRows = everyLeadId.length
       ? await timed("enquiries", () =>
           db
             .select({
@@ -314,31 +329,8 @@ export default async function MarketingPage({
               adPlatform: enquiries.adPlatform,
             })
             .from(enquiries)
-            .where(inArray(enquiries.leadId, leadIds))
+            .where(inArray(enquiries.leadId, everyLeadId))
             .orderBy(asc(enquiries.receivedAt)),
-        )
-      : [];
-
-    // An admission is an enrolment past the sales→accounts gate that has
-    // not been dropped. A dropped student is not a conversion — the same
-    // rule the Insights outcome column uses, so the two agree.
-    const enrolmentRows = leadIds.length
-      ? await timed("enrolments", () =>
-          db
-            .select({
-              id: enrolments.id,
-              leadId: enrolments.leadId,
-              netFeePaise: enrolments.netFeePaise,
-            })
-            .from(enrolments)
-            .where(
-              and(
-                inArray(enrolments.leadId, leadIds),
-                isNull(enrolments.deletedAt),
-                isNull(enrolments.droppedAt),
-                isNotNull(enrolments.salesToAccountsAt),
-              ),
-            ),
         )
       : [];
 
@@ -380,7 +372,7 @@ export default async function MarketingPage({
   // platform, so on a single-platform tab it is not zero but
   // not-applicable — and the tile is hidden rather than showing a nought
   // somebody would read as "we got no referrals".
-  const organicLeads = attributed.filter((lead) => lead.campaignId === null).length;
+  const organicLeads = attributed.filter((lead) => lead.isLead && lead.campaignId === null).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -390,9 +382,10 @@ export default async function MarketingPage({
           {platform
             ? `What ${platformLabel(platform)} charged, and what it turned into. `
             : "What each platform charged, and what it turned into. "}
-          Spend is counted in the dates below; a lead is counted if it arrived in them, and its
-          admission counts whenever it happened — so a recent period&apos;s admissions are
-          genuinely incomplete and will keep rising for weeks.
+          Spend is counted in the dates below; a lead is counted if it arrived in them, and an
+          admission is counted on the day it was confirmed (marked Took admission) — even if the
+          inquiry came in long before, in which case it is credited to the campaign that found
+          that lead.
         </p>
       </div>
 

@@ -19,16 +19,14 @@
  * is never overwritten: the campaign that *found* the person is the one
  * that earned the admission, even if they later filled in a website form.
  *
- * **A lead is counted in the range it arrived in; its admission is counted
- * whenever it happened.** This is the one piece of arithmetic here that
- * could quietly mislead. Filtering admissions by the same date range as
- * the spend would report March's ads as having produced almost nothing,
- * because a March lead typically enrols in May — the cost per admission
- * for any recent month would look catastrophic and improve on its own
- * weeks later. So the cohort is fixed by when the lead arrived and its
- * outcome is followed forward. The trade-off is the honest one instead:
- * a recent month's admissions are genuinely incomplete, and the page says
- * so rather than hiding it in a formula.
+ * **A lead is counted in the range it arrived in; an admission is counted
+ * in the range it was CONFIRMED** (CLAUDE.md § The admission date rule),
+ * however old the inquiry. A June admission from a March lead is June's
+ * admission, and is credited to the campaign that found that lead. This is
+ * the one piece of arithmetic here worth stating plainly: leads and
+ * admissions in a period are different people, so "conversion" for a
+ * period is admissions confirmed in it divided by leads that arrived in it,
+ * not the share of those particular leads who went on to join.
  */
 
 /** One night's spend on one campaign, already summed by the caller's query. */
@@ -48,6 +46,8 @@ export interface SpendRow {
  */
 export interface AttributedLead {
   leadId: string;
+  /** Arrived in the period. False for a lead included only because its admission was confirmed in it. */
+  isLead: boolean;
   platform: string | null;
   campaignId: string | null;
   isAdmission: boolean;
@@ -67,7 +67,7 @@ export interface AttributedLead {
 export interface AttributionInput {
   /** Every lead created in the period, whether or not it came from an ad. */
   leadIds: string[];
-  /** All enquiries for those leads, ORDERED OLDEST FIRST — the first one wins. */
+  /** All enquiries for those leads AND for the leads admitted in the period, ORDERED OLDEST FIRST — the first one wins. */
   enquiryRows: Array<{
     leadId: string;
     source: string;
@@ -75,7 +75,7 @@ export interface AttributionInput {
     /** `enquiries.ad_platform`, set by a custom webhook that declares itself paid. */
     adPlatform?: string | null;
   }>;
-  /** Only enrolments that count as admissions: past the gate, not dropped. */
+  /** Only enrolments that count as admissions: confirmed IN THE PERIOD, not dropped. Their leads need not have arrived in it. */
   enrolmentRows: Array<{ id: string; leadId: string; netFeePaise: number }>;
   paymentRows: Array<{ enrolmentId: string; amountPaise: number; direction: string }>;
 }
@@ -147,11 +147,15 @@ export function attributeLeads(input: AttributionInput): AttributedLead[] {
     });
   }
 
-  return input.leadIds.map((leadId) => {
+  // The leads that arrived in the period, then any lead whose admission was confirmed in it but who arrived earlier.
+  const arrived = new Set(input.leadIds);
+  const everyone = [...input.leadIds, ...[...admissionByLead.keys()].filter((id) => !arrived.has(id))];
+  return everyone.map((leadId) => {
     const campaign = campaignByLead.get(leadId);
     const admission = admissionByLead.get(leadId);
     return {
       leadId,
+      isLead: arrived.has(leadId),
       platform: campaign?.platform ?? null,
       campaignId: campaign?.campaignId ?? null,
       isAdmission: admission !== undefined,
@@ -294,7 +298,7 @@ export function combinePerformance(
       bookedPaise: 0,
       collectedPaise: 0,
     };
-    outcome.leads += 1;
+    if (lead.isLead) outcome.leads += 1;
     if (lead.isAdmission) {
       outcome.admissions += 1;
       outcome.bookedPaise += lead.netFeePaise;

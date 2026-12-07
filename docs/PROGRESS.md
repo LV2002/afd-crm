@@ -9320,3 +9320,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 - Broadcasts: each broadcast opens a per-person page with filters, results, reasons, paging and a CSV download (audited; masked numbers unless allowed). Delivery failures that Meta reports after accepting a message are now recorded on the recipient (migration 0158, with backfill) and counted in the failure reasons.
 - Automations: the people table has filters (everyone / delivered / did not get through / no report yet), counts and paging.
 - Not done: a per-person page and CSV for automations (they have filters and paging, not a download).
+
+## The admission date rule everywhere (2026-12-07)
+- An admission is recognised on the day it is confirmed, on every screen (CLAUDE.md § The admission date rule; `lib/reports/admission-date.ts`). Insights (stats, breakdown, by month, funnel bar), Ad performance, the monthly referral trend and the AI analyst's scorecards now count admissions by confirmation date; the leads list gains an "Admitted" month/range filter. tests/admission-date-rule.spec.ts pins the 18-October-inquiry/December-admission case on the pivot, scorecards, ad attribution, the filter and the SQL window.
+- Open question for Leon: Google offline conversions are timed at first payment, not at Took admission.

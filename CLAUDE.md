@@ -215,6 +215,25 @@ See `docs/01-DATA-MODEL.md` § Students.
 
 ---
 
+## The admission date rule
+
+**An admission is recognised on the day it is confirmed — the day the lead is marked
+*Took admission* (`enrolments.sales_to_accounts_at`, set by `confirmAdmission()`) — on every
+screen, report, filter, export and integration. It does not matter whether the inquiry came in
+yesterday or five years ago.** Leon, 2026-12-07: "the date that it's marked as took admission is
+the date the admission is recognised across everything, every filter, every screen."
+
+- **Leads are counted by the day they enquired; admissions by the day they were confirmed.** A
+  report for December shows the admissions confirmed in December, including from October
+  inquiries. Never count a "won" by the lead's created date.
+- A dropped admission is not a win (`enrolments.dropped_at`); everything else about a drop is
+  unchanged.
+- Use `lib/reports/admission-date.ts` for the window and the month; do not re-derive it.
+- The one place that deliberately relates the two dates is **cohort analysis** (Insights →
+  Timing: "of the leads who arrived in month X, how long did they take to join"). It shows both
+  dates and is not an admissions count.
+- Any new report, chart, filter, AI tool or integration that counts admissions follows this rule.
+
 ## Domain vocabulary
 
 - **Lead** — a prospective student. Identity is the *person*, not the enquiry.

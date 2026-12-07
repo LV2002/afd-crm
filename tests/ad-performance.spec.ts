@@ -38,6 +38,7 @@ function spend(overrides: Partial<SpendRow> = {}): SpendRow {
 
 function lead(overrides: Partial<AttributedLead> = {}): AttributedLead {
   return {
+    isLead: true,
     leadId: crypto.randomUUID(),
     platform: "meta",
     campaignId: "c1",

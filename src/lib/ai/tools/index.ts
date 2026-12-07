@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import type { SessionUser } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
-import { centers, leads, profiles } from "@/lib/db/schema";
+import { centers, enrolments, leads, profiles } from "@/lib/db/schema";
+import { admissionsConfirmedBetween, istDayEnd, istDayStart } from "@/lib/reports/admission-date";
 import { loadTemperatureOptionsDirect } from "@/lib/leads/temperature-options-direct";
 import {
   aggregateCentrePerformance,
@@ -62,11 +63,26 @@ type DateRange = z.infer<typeof dateRange>;
 
 function createdWithin(range: DateRange) {
   const clauses = [];
-  if (range.from) clauses.push(gte(leads.createdAt, new Date(`${range.from}T00:00:00Z`)));
-  // `to` is inclusive of the whole day: a person asking for "up to the 30th"
-  // means the 30th, not midnight at its start.
-  if (range.to) clauses.push(lte(leads.createdAt, new Date(`${range.to}T23:59:59.999Z`)));
+  // India-time days, like every other report. `to` is inclusive of the whole day: a person asking
+  // for "up to the 30th" means the 30th, not midnight at its start.
+  const start = istDayStart(range.from);
+  const end = istDayEnd(range.to);
+  if (start) clauses.push(gte(leads.createdAt, start));
+  if (end) clauses.push(lte(leads.createdAt, end));
   return clauses;
+}
+
+/**
+ * The admissions confirmed in the range, whoever the lead and whenever it enquired (the admission
+ * date rule), scoped to what the caller may see. Wins are counted from here, never from the leads
+ * that happened to be created in the range.
+ */
+async function scopedAdmissionRows(ctx: AnalystContext, range: DateRange) {
+  return db
+    .select({ assignedTo: leads.assignedTo, centerId: leads.centerId })
+    .from(enrolments)
+    .innerJoin(leads, eq(leads.id, enrolments.leadId))
+    .where(and(leadScopeWhere(ctx.user), admissionsConfirmedBetween(range.from, range.to), isNull(enrolments.droppedAt)));
 }
 
 const DATE_RANGE_SCHEMA = {
@@ -168,8 +184,12 @@ export const ANALYST_TOOLS: AnalystTool[] = [
     inputSchema: { type: "object", properties: { ...DATE_RANGE_SCHEMA }, additionalProperties: false },
     async run(rawArgs, ctx) {
       const args = dateRange.parse(rawArgs ?? {});
-      const [rows, statuses] = await Promise.all([scopedLeadRows(ctx, args), statusRows()]);
-      return { totalLeads: rows.length, byTemperature: aggregateByStatus(rows, statuses) };
+      const [rows, statuses, admissions] = await Promise.all([scopedLeadRows(ctx, args), statusRows(), scopedAdmissionRows(ctx, args)]);
+      return {
+        totalLeads: rows.length,
+        // Took admission is the admissions CONFIRMED in the range (whenever the inquiry came in), as everywhere else.
+        byTemperature: aggregateByStatus(rows, statuses).map((s) => (s.kind === "won" ? { ...s, count: admissions.length } : s)),
+      };
     },
   },
   {
@@ -185,9 +205,12 @@ export const ANALYST_TOOLS: AnalystTool[] = [
       if (analystScope(ctx.user) === "own") {
         return { scorecard: [], note: "Counsellor comparison needs centre-wide or org-wide report access." };
       }
-      const [rows, statuses] = await Promise.all([scopedLeadRows(ctx, args), statusRows()]);
+      const [rows, statuses, admissions] = await Promise.all([scopedLeadRows(ctx, args), statusRows(), scopedAdmissionRows(ctx, args)]);
       const nameRows = await db.select({ id: profiles.id, fullName: profiles.fullName }).from(profiles);
-      return { scorecard: aggregateScorecard(rows, statuses, new Map(nameRows.map((p) => [p.id, p.fullName]))) };
+      return {
+        scorecard: aggregateScorecard(rows, statuses, new Map(nameRows.map((p) => [p.id, p.fullName])), admissions),
+        note: "total counts leads by the day they enquired; won counts admissions by the day they were confirmed.",
+      };
     },
   },
   {
@@ -200,10 +223,11 @@ export const ANALYST_TOOLS: AnalystTool[] = [
       if (analystScope(ctx.user) === "own") {
         return { centres: [], note: "Centre comparison needs centre-wide or org-wide report access." };
       }
-      const [rows, statuses] = await Promise.all([scopedLeadRows(ctx, args), statusRows()]);
+      const [rows, statuses, admissions] = await Promise.all([scopedLeadRows(ctx, args), statusRows(), scopedAdmissionRows(ctx, args)]);
       const centreRows = await db.select({ id: centers.id, name: centers.name }).from(centers);
       return {
-        centres: aggregateCentrePerformance(rows, statuses, new Map(centreRows.map((c) => [c.id, c.name]))),
+        centres: aggregateCentrePerformance(rows, statuses, new Map(centreRows.map((c) => [c.id, c.name])), admissions),
+        note: "total counts leads by the day they enquired; won counts admissions by the day they were confirmed.",
       };
     },
   },
