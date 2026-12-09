@@ -6,6 +6,7 @@ import { db } from "@/lib/db/client";
 import { leads } from "@/lib/db/schema";
 import { NOT_PROVIDED, parseFieldValue } from "@/lib/fields/parse-field-value";
 import { syncProfileContacts } from "@/lib/contacts/profile-sync";
+import { applyProfileFormToLead } from "./apply-to-lead";
 import { notify } from "@/lib/notifications/notify";
 
 import { getProfileFormByToken } from "./get-form";
@@ -130,6 +131,15 @@ export async function submitProfileForm(
       updatedAt: new Date(),
     })
     .where(eq(leads.id, form.leadId));
+
+  // What the student wrote about themselves becomes the lead's own details,
+  // above all their name. Never allowed to fail the submission; the hourly
+  // job applies anything this misses.
+  try {
+    await applyProfileFormToLead(form.leadId);
+  } catch (error) {
+    console.error("profile form apply to lead failed", error);
+  }
 
   // The student's, parents' and art teacher's numbers go onto the batch's
   // databases. Never allowed to fail the submission; the hourly sync picks up

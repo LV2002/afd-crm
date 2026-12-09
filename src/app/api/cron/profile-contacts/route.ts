@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { syncAllProfileContacts } from "@/lib/contacts/profile-sync";
+import { applyPendingProfileForms } from "@/lib/profile-form/apply-to-lead";
 import { requireCronSecret } from "@/lib/cron/require-secret";
 import { reportingFailures } from "@/lib/errors/capture";
 
@@ -17,7 +18,10 @@ export const maxDuration = 60;
 async function run(request: Request) {
   const denied = requireCronSecret(request);
   if (denied) return denied;
-  return NextResponse.json(await syncAllProfileContacts());
+  // First the forms that have not yet updated their lead (filled in before this existed, or whose
+  // immediate apply failed), so the contacts below are created with the right name.
+  const leadsUpdated = await applyPendingProfileForms();
+  return NextResponse.json({ leadsUpdated, ...(await syncAllProfileContacts()) });
 }
 
 export async function GET(request: Request) {

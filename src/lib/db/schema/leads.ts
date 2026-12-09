@@ -184,6 +184,8 @@ export const leads = pgTable(
     profileFormSentAt: timestamp("profile_form_sent_at", { withTimezone: true }),
     profileFormSubmittedAt: timestamp("profile_form_submitted_at", { withTimezone: true }),
     /** The student's own answers, keyed by student field_definitions.key. */
+    /** When the student's profile form was applied to this lead (name and blank details). Once only. */
+    profileFormAppliedAt: timestamp("profile_form_applied_at", { withTimezone: true }),
     /** When the contacts on this lead's profile form were last put on the right databases. */
     profileContactsSyncedAt: timestamp("profile_contacts_synced_at", { withTimezone: true }),
     profileFormData: jsonb("profile_form_data").$type<Record<string, unknown>>(),

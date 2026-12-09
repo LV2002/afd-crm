@@ -9324,3 +9324,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## The admission date rule everywhere (2026-12-07)
 - An admission is recognised on the day it is confirmed, on every screen (CLAUDE.md § The admission date rule; `lib/reports/admission-date.ts`). Insights (stats, breakdown, by month, funnel bar), Ad performance, the monthly referral trend and the AI analyst's scorecards now count admissions by confirmation date; the leads list gains an "Admitted" month/range filter. tests/admission-date-rule.spec.ts pins the 18-October-inquiry/December-admission case on the pivot, scorecards, ad attribution, the filter and the SQL window.
 - Open question for Leon: Google offline conversions are timed at first payment, not at Took admission.
+
+## Profile form updates the lead (2026-12-09)
+- On submission (and, for forms already submitted, in the hourly `profile-contacts` job) the lead takes the student's details: name replaced, other fields fill-blank-only, identity phone never touched, applied once. Timeline note + audit row. `lib/profile-form/apply-to-lead.ts`, migration 0159, tests in `tests/profile-form-applies-to-lead.spec.ts`.
+- Not done: renaming contacts already created from the form before this change.
