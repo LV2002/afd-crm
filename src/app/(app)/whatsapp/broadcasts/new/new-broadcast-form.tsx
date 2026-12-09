@@ -106,6 +106,7 @@ export function NewBroadcastForm({
   // A contact carries the lead fields, so the same filters apply to it.
   const fields = entity === "student" ? studentFields : leadFields;
   const [listIds, setListIds] = useState<string[]>([]);
+  const [excludeListIds, setExcludeListIds] = useState<string[]>([]);
   const template = templates.find((t) => t.name === templateName) ?? null;
   const templateB = templateNameB ? (templates.find((t) => t.name === templateNameB) ?? null) : null;
   const serialisedFilters = JSON.stringify(filters);
@@ -197,6 +198,7 @@ export function NewBroadcastForm({
     const data = new FormData();
     data.set("entity", entity);
     for (const id of listIds) data.append("listIds", id);
+    for (const id of excludeListIds) data.append("excludeListIds", id);
     data.set("filters", serialisedFilters);
     data.set("bodyParams", serialisedSources);
     // So the count leaves out people who already had this message, whichever list they are on.
@@ -214,6 +216,7 @@ export function NewBroadcastForm({
           from the same values the preview used. */}
       <input type="hidden" name="entity" value={entity} />
       {entity === "contact" && listIds.map((id) => <input key={id} type="hidden" name="listIds" value={id} />)}
+      {excludeListIds.map((id) => <input key={id} type="hidden" name="excludeListIds" value={id} />)}
       <input type="hidden" name="filters" value={serialisedFilters} />
       <input type="hidden" name="bodyParams" value={serialisedSources} />
       <input type="hidden" name="sendMode" value={sendMode} />
@@ -258,6 +261,8 @@ export function NewBroadcastForm({
                     checked={listIds.includes(list.id)}
                     onChange={(e) => {
                       setListIds((cur) => (e.target.checked ? [...cur, list.id] : cur.filter((id) => id !== list.id)));
+                      // A list cannot be both sent to and left out.
+                      if (e.target.checked) setExcludeListIds((cur) => cur.filter((id) => id !== list.id));
                       setPreview(null);
                     }}
                   />
@@ -267,6 +272,37 @@ export function NewBroadcastForm({
               ))}
             </div>
           </div>
+        )}
+
+        {contactLists.length > 0 && (
+          <details className="rounded-md border p-3" open={excludeListIds.length > 0}>
+            <summary className="cursor-pointer text-sm font-medium">
+              Leave out people on these lists{excludeListIds.length > 0 ? ` — ${excludeListIds.length} chosen` : ""}
+            </summary>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Anyone whose number is on a list ticked here is skipped, even if they are also on the list you are sending to, or are a lead
+              or student. Handy for &ldquo;send to list 2, but not to anyone who is also on list 1&rdquo;.
+            </p>
+            <div className="mt-2 flex flex-col gap-1.5">
+              {contactLists.map((list) => (
+                <label key={list.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    disabled={entity === "contact" && listIds.includes(list.id)}
+                    checked={excludeListIds.includes(list.id)}
+                    onChange={(e) => {
+                      setExcludeListIds((cur) => (e.target.checked ? [...cur, list.id] : cur.filter((id) => id !== list.id)));
+                      setPreview(null);
+                    }}
+                  />
+                  {list.name}
+                  {entity === "contact" && listIds.includes(list.id) && (
+                    <span className="text-xs text-muted-foreground">— you are sending to this list</span>
+                  )}
+                </label>
+              ))}
+            </div>
+          </details>
         )}
 
         {/*
@@ -351,6 +387,8 @@ export function NewBroadcastForm({
               `${preview.alreadyReceived} already got this message recently (from any list, lead or earlier send) and are left out, so nobody is charged twice. `}
             {preview.doNotContact > 0 &&
               `${preview.doNotContact} marked do-not-contact are excluded everywhere. `}
+            {(preview.onExcludedList ?? 0) > 0 &&
+              `${preview.onExcludedList} are on a list you chose to leave out, and are skipped. `}
             {(preview.alreadyLeads ?? 0) > 0 &&
               `${preview.alreadyLeads} are already leads and are left out — message them through Leads. `}
             {preview.noConsent > 0 &&

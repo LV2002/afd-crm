@@ -71,6 +71,11 @@ export const whatsappBroadcasts = pgTable("whatsapp_broadcasts", {
    * so "who did we send the seminar reminder to" can be answered later.
    */
   audienceListIds: uuid("audience_list_ids").array(),
+  /**
+   * Database lists whose members were left out of this broadcast (and are
+   * left out again at send time), whichever audience they would otherwise be in.
+   */
+  excludeListIds: uuid("exclude_list_ids").array(),
   /** Optional extra narrowing by tag. Nullable since the audience no longer has to be a tag at all. */
   tagId: uuid("tag_id").references(() => tags.id, { onDelete: "restrict" }),
   templateName: text("template_name").notNull(),

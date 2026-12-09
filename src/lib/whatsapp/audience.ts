@@ -10,6 +10,7 @@ import { normalizePhone } from "@/lib/identity/normalize-phone";
 import { mayReceiveMarketing } from "@/lib/consent/consent";
 import { doNotContactAmong } from "@/lib/contacts/whatsapp-eligibility";
 import { suppressedAmong } from "@/lib/whatsapp/opt-out";
+import { phonesOnLists } from "@/lib/whatsapp/exclude-lists";
 import { applyPivotFilters, dimensionFields, type PivotField } from "@/lib/reports/pivot";
 
 /**
@@ -43,6 +44,12 @@ export interface AudienceSpec {
   filters: Record<string, string>;
   /** The contact database only: which lists. A person on any of them is in. */
   listIds?: string[];
+  /**
+   * Leave out anybody whose number is on any of these database lists, whoever
+   * they are otherwise (lead, student or database). "Send to list 2, but not
+   * if they are also on list 1."
+   */
+  excludeListIds?: string[];
 }
 
 export interface AudienceMember {
@@ -76,6 +83,8 @@ export interface AudienceResult {
     noConsent: number;
     /** The database only: already a lead, so left to the leads audience. */
     alreadyLeads: number;
+    /** On one of the lists this broadcast was told to leave out. */
+    onExcludedList: number;
   };
 }
 
@@ -97,11 +106,20 @@ export async function audienceFields(
   );
 }
 
+/** Refuse a list that is both sent to and left out: it would silently be everybody. */
+function assertNoOverlap(spec: AudienceSpec): void {
+  const both = (spec.listIds ?? []).filter((id) => (spec.excludeListIds ?? []).includes(id));
+  if (both.length > 0) {
+    throw new Error("The same list is chosen to send to and to leave out. Pick one or the other.");
+  }
+}
+
 export async function resolveAudience(
   supabase: SupabaseClient,
   user: SessionUser,
   spec: AudienceSpec,
 ): Promise<AudienceResult> {
+  assertNoOverlap(spec);
   if (spec.entity === "contact") return resolveContactAudience(supabase, user, spec);
 
   const fields = await audienceFields(supabase, user, spec.entity);
@@ -152,9 +170,11 @@ export async function resolveAudience(
       .filter(Boolean),
   );
 
+  const excluded = await phonesOnLists(spec.excludeListIds ?? []);
+
   const members: AudienceMember[] = [];
   const seenPhones = new Set<string>();
-  const skipped = { noPhone: 0, doNotContact: 0, duplicatePhone: 0, optedOut: 0, noConsent: 0, alreadyLeads: 0 };
+  const skipped = { noPhone: 0, doNotContact: 0, duplicatePhone: 0, optedOut: 0, noConsent: 0, alreadyLeads: 0, onExcludedList: 0 };
 
   for (const lead of matched) {
     const row = rowById.get(lead.id);
@@ -170,6 +190,10 @@ export async function resolveAudience(
     // One message per number, not per record. A parent whose number is on
     // two siblings' records should get one broadcast, not two.
     const key = normalizePhone(phone) ?? phone;
+    if (excluded.has(key)) {
+      skipped.onExcludedList += 1;
+      continue;
+    }
     if (seenPhones.has(key)) {
       skipped.duplicatePhone += 1;
       continue;
@@ -259,7 +283,7 @@ async function resolveContactAudience(
   user: SessionUser,
   spec: AudienceSpec,
 ): Promise<AudienceResult> {
-  const skipped = { noPhone: 0, doNotContact: 0, duplicatePhone: 0, optedOut: 0, noConsent: 0, alreadyLeads: 0 };
+  const skipped = { noPhone: 0, doNotContact: 0, duplicatePhone: 0, optedOut: 0, noConsent: 0, alreadyLeads: 0, onExcludedList: 0 };
   const listIds = spec.listIds ?? [];
   if (listIds.length === 0) throw new Error("Choose at least one list from the database.");
 
@@ -326,6 +350,8 @@ async function resolveContactAudience(
     matchedRows.map((c) => c.phone ?? "").filter(Boolean),
   );
 
+  const excluded = await phonesOnLists(spec.excludeListIds ?? []);
+
   const members: AudienceMember[] = [];
   const seen = new Set<string>();
   for (const c of matchedRows) {
@@ -339,6 +365,10 @@ async function resolveContactAudience(
       continue;
     }
     const key = normalizePhone(phone) ?? phone;
+    if (excluded.has(key)) {
+      skipped.onExcludedList += 1;
+      continue;
+    }
     if (seen.has(key)) {
       skipped.duplicatePhone += 1;
       continue;

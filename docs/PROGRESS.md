@@ -9328,3 +9328,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Profile form updates the lead (2026-12-09)
 - On submission (and, for forms already submitted, in the hourly `profile-contacts` job) the lead takes the student's details: name replaced, other fields fill-blank-only, identity phone never touched, applied once. Timeline note + audit row. `lib/profile-form/apply-to-lead.ts`, migration 0159, tests in `tests/profile-form-applies-to-lead.spec.ts`.
 - Not done: renaming contacts already created from the form before this change.
+
+## Broadcasts: leave out people on other lists (2026-12-09)
+- New broadcast → "Leave out people on these lists": skips anyone whose number is on a ticked list, at compose and again at send. `lib/whatsapp/exclude-lists.ts`, migration 0160 (builds on 0159, from the profile-form PR; merge that first). Tests in contact-broadcast and whatsapp-broadcast-sweep specs.
+- Not done: the same option for automations/flows.

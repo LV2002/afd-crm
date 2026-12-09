@@ -151,3 +151,40 @@ describe("messageableContactIds (the send-time check)", () => {
     expect((await messageableContactIds([])).size).toBe(0);
   });
 });
+
+describe("leaving out people on other lists", () => {
+  it("skips anyone whose number is on an excluded list, even if they are on the list being sent to", async () => {
+    const [x] = await db.insert(contactLists).values({ name: `${MARK} database one`, useForWhatsapp: true }).returning({ id: contactLists.id });
+    const onlyTwo = await addContact("Only on two", "+919847630001", agreed);
+    const onBoth = await addContact("On both", "+919847630002", agreed);
+    // The same person, as a second contact row on the other list: matched by number.
+    await addContact("On both again", "+919847630002", x.id).catch(() => undefined);
+    const [dup] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.phone, "+919847630002"));
+    await db.insert(contactListMembers).values({ contactId: dup.id, listId: x.id }).onConflictDoNothing();
+    void onlyTwo; void onBoth;
+
+    const rows = [
+      { id: onlyTwo, name: `${MARK} a`, phone: "+919847630001", email: null, fields: {}, lead_id: null },
+      { id: onBoth, name: `${MARK} b`, phone: "+919847630002", email: null, fields: {}, lead_id: null },
+    ];
+    const supabase = fakeSupabase({
+      contact_lists: [{ id: agreed, name: "agreed", use_for_whatsapp: true }],
+      contacts: rows,
+      field_definitions: [cityField],
+    });
+
+    const all = await resolveAudience(supabase, user, { entity: "contact", filters: {}, listIds: [agreed] });
+    expect(all.members.map((m) => m.phone).sort()).toEqual(["+919847630001", "+919847630002"]);
+
+    const left = await resolveAudience(supabase, user, { entity: "contact", filters: {}, listIds: [agreed], excludeListIds: [x.id] });
+    expect(left.members.map((m) => m.phone)).toEqual(["+919847630001"]);
+    expect(left.skipped.onExcludedList).toBe(1);
+  });
+
+  it("refuses a list that is both sent to and left out", async () => {
+    const supabase = fakeSupabase({ contact_lists: [], contacts: [], field_definitions: [cityField] });
+    await expect(
+      resolveAudience(supabase, user, { entity: "contact", filters: {}, listIds: [agreed], excludeListIds: [agreed] }),
+    ).rejects.toThrow(/both|same list/i);
+  });
+});
