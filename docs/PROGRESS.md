@@ -9332,3 +9332,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Broadcasts: leave out people on other lists (2026-12-09)
 - New broadcast → "Leave out people on these lists": skips anyone whose number is on a ticked list, at compose and again at send. `lib/whatsapp/exclude-lists.ts`, migration 0160 (builds on 0159, from the profile-form PR; merge that first). Tests in contact-broadcast and whatsapp-broadcast-sweep specs.
 - Not done: the same option for automations/flows.
+
+## Split a fine between students (2026-12-09)
+- Bank → To categorise: a category that tags a student now offers "Split between several students" for credits. One ledger entry, each student's share in `finance_entry_students` (migration 0161; stacked on 0159/0160 from #190/#191). `lib/finance/split-fine.ts`. Tests in bank-line-features.
+- Not done: a per-student view of fines; reversing a split entry does not write negative shares.

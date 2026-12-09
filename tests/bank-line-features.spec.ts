@@ -17,6 +17,7 @@ const { answerKey, categoriseWithLinks, commentFor } = await import("../src/lib/
 const { ruleFromMetadata } = await import("../src/lib/finance/category-links");
 const { moveLinesToAccount } = await import("../src/lib/finance/move-money");
 const { splitCreditLine, splitShortfall } = await import("../src/lib/finance/split-line");
+const { fineLabel, fineShortfall, splitFineLine } = await import("../src/lib/finance/split-fine");
 const { addComment, cleanComment, editComment } = await import("../src/lib/finance/comments");
 const { recordPayment } = await import("../src/lib/enrolment/record-payment");
 const { createTestUsers } = await import("./helpers/fixture-users");
@@ -30,6 +31,7 @@ let bank2: string;
 let director: string;
 let gateway: string;
 const enrol: string[] = [];
+const studentIds: string[] = [];
 
 const actor = (permissions: Record<string, "all">) => ({
   id: userId, email: "t@example.com", fullName: "T", avatarUrl: null, roleId: "r", roleCode: "accounts", roleName: "Accounts",
@@ -57,6 +59,7 @@ async function sweep() {
   for (const a of accts) {
     const txns = await db.select({ id: s.financeTransactions.id }).from(s.financeTransactions).where(eq(s.financeTransactions.accountId, a.id));
     for (const t of txns) await db.delete(s.financeTransactionComments).where(eq(s.financeTransactionComments.transactionId, t.id));
+    for (const t of txns) await db.delete(s.financeEntryStudents).where(eq(s.financeEntryStudents.transactionId, t.id));
     await db.delete(s.bankMatches).where(eq(s.bankMatches.centerId, centerId ?? a.id));
     await db.delete(s.bankStatementLines).where(eq(s.bankStatementLines.accountId, a.id));
     await db.delete(s.financeTransactions).where(eq(s.financeTransactions.accountId, a.id));
@@ -99,6 +102,11 @@ beforeAll(async () => {
       .values({ leadId: lead.id, course: "Foundation", centerId, mode: "offline", academicYear: "2026-27", totalFeePaise: 30_000_000, netFeePaise: 30_000_000, salesToAccountsAt: new Date() })
       .returning({ id: s.enrolments.id });
     enrol.push(e.id);
+    const [st] = await db
+      .insert(s.students)
+      .values({ leadId: lead.id, centerId, fullName: `${MARK} ${n}`, phone: `+91984731${n.charCodeAt(0)}00` })
+      .returning({ id: s.students.id });
+    studentIds.push(st.id);
   }
 });
 afterAll(async () => {
@@ -239,6 +247,82 @@ describe("one credit that is several students' payments, through a gateway", () 
     });
     expect(r).toEqual({ ok: true, done: 1 });
     expect(await balance(gateway)).toBe(0);
+  });
+});
+
+describe("one credit that is several students' late-fee fines", () => {
+  const shares = (a = 30_000, b = 20_000) => [
+    { studentId: studentIds[0], amountPaise: a },
+    { studentId: studentIds[1], amountPaise: b },
+  ];
+
+  it("works out what is left, and labels the entry with the names", () => {
+    expect(fineShortfall(shares(), 50_000)).toBe(0);
+    expect(fineShortfall(shares(), 60_000)).toBe(10_000);
+    expect(fineLabel(["A", "B"])).toBe("A, B");
+    expect(fineLabel(["A", "B", "C", "D"])).toBe("A, B +2 more");
+  });
+
+  it("makes ONE ledger entry that pairs with the line, and records each student's share", async () => {
+    const l = await line(21, bank, { amountPaise: 50_000, particulars: "UPI-LATE FEE FINES" });
+    const before = await balance(bank);
+    await db.transaction((tx) => splitFineLine(tx, { line: l, shares: shares(), category: "Fines", userId }));
+
+    expect((await balance(bank)) - before).toBe(50_000);
+    const [fresh] = await db.select().from(s.bankStatementLines).where(eq(s.bankStatementLines.id, l.id));
+    expect(fresh.status).toBe("posted");
+    const [match] = await db.select().from(s.bankMatches).where(and(eq(s.bankMatches.bankLineId, l.id), eq(s.bankMatches.active, true)));
+    expect(match.transactionId).toBe(fresh.transactionId);
+    const rows = await db.select().from(s.financeEntryStudents).where(eq(s.financeEntryStudents.transactionId, fresh.transactionId!));
+    expect(rows.map((r) => [r.studentId, r.amountPaise]).sort()).toEqual(
+      [[studentIds[0], 30_000], [studentIds[1], 20_000]].sort(),
+    );
+    const [entry] = await db.select().from(s.financeTransactions).where(eq(s.financeTransactions.id, fresh.transactionId!));
+    expect(entry.amountPaise).toBe(50_000);
+    expect(entry.studentName).toContain("A");
+  });
+
+  it("refuses amounts that do not add up, and records nothing", async () => {
+    const l = await line(22, bank, { amountPaise: 50_000 });
+    const before = await balance(bank);
+    await expect(db.transaction((tx) => splitFineLine(tx, { line: l, shares: shares(30_000, 10_000), category: "Fines", userId }))).rejects.toThrow(/not yet assigned/);
+    await expect(db.transaction((tx) => splitFineLine(tx, { line: l, shares: shares(40_000, 20_000), category: "Fines", userId }))).rejects.toThrow(/more than the bank/);
+    expect(await balance(bank)).toBe(before);
+    const [fresh] = await db.select().from(s.bankStatementLines).where(eq(s.bankStatementLines.id, l.id));
+    expect(fresh.status).toBe("pending");
+  });
+
+  it("refuses one student twice, a single student, and money going out", async () => {
+    const l = await line(23, bank, { amountPaise: 50_000 });
+    await expect(
+      db.transaction((tx) => splitFineLine(tx, { line: l, shares: [{ studentId: studentIds[0], amountPaise: 25_000 }, { studentId: studentIds[0], amountPaise: 25_000 }], category: "Fines", userId })),
+    ).rejects.toThrow(/twice/);
+    await expect(
+      db.transaction((tx) => splitFineLine(tx, { line: l, shares: [{ studentId: studentIds[0], amountPaise: 50_000 }], category: "Fines", userId })),
+    ).rejects.toThrow(/at least two/);
+    const out = await line(24, bank, { amountPaise: 50_000, direction: "out" });
+    await expect(db.transaction((tx) => splitFineLine(tx, { line: out, shares: shares(), category: "Fines", userId }))).rejects.toThrow(/coming in/);
+  });
+
+  it("goes through the categorise flow for a category that tags a student", async () => {
+    const l = await line(25, bank, { amountPaise: 50_000, particulars: "UPI-FINES BATCH" });
+    const r = await categoriseWithLinks({
+      lines: [l], direction: "in", choice: "Fines", rule: ruleFromMetadata("Fines", { links: "student" }), actor: accounts(),
+      answers: { [answerKey("split", l.id)]: JSON.stringify(shares()) },
+    });
+    expect(r).toEqual({ ok: true, done: 1 });
+    const [fresh] = await db.select().from(s.bankStatementLines).where(eq(s.bankStatementLines.id, l.id));
+    expect((await db.select().from(s.financeEntryStudents).where(eq(s.financeEntryStudents.transactionId, fresh.transactionId!))).length).toBe(2);
+  });
+
+  it("says which line and why when a split does not add up in the flow", async () => {
+    const l = await line(26, bank, { amountPaise: 50_000, particulars: "UPI-FINES BAD" });
+    const r = await categoriseWithLinks({
+      lines: [l], direction: "in", choice: "Fines", rule: ruleFromMetadata("Fines", { links: "student" }), actor: accounts(),
+      answers: { [answerKey("split", l.id)]: JSON.stringify(shares(10_000, 10_000)) },
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/UPI-FINES BAD.*not yet assigned/);
   });
 });
 

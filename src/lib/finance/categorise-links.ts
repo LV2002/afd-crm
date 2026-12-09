@@ -8,6 +8,7 @@ import { payFromBankLine } from "@/lib/payroll/service";
 import { resolveBankLines, type LineLink } from "./bank-ledger";
 import { cleanComment } from "./comments";
 import { splitCreditLine, type Allocation } from "./split-line";
+import { splitFineLine, type FineShare } from "./split-fine";
 import { isPeriod, type CategoryRule } from "./category-links";
 
 /**
@@ -51,6 +52,21 @@ function parseAllocations(raw: string): Allocation[] | null {
     for (const item of list) {
       if (typeof item.enrolmentId !== "string" || typeof item.amountPaise !== "number") return null;
       out.push({ enrolmentId: item.enrolmentId, amountPaise: Math.round(item.amountPaise) });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function parseFineShares(raw: string): FineShare[] | null {
+  try {
+    const list = JSON.parse(raw) as Array<{ studentId?: unknown; amountPaise?: unknown }>;
+    if (!Array.isArray(list)) return null;
+    const out: FineShare[] = [];
+    for (const item of list) {
+      if (typeof item.studentId !== "string" || typeof item.amountPaise !== "number") return null;
+      out.push({ studentId: item.studentId, amountPaise: Math.round(item.amountPaise) });
     }
     return out;
   } catch {
@@ -150,8 +166,32 @@ export async function categoriseWithLinks(input: {
     }
   }
 
+  // Fines the person chose to split between several students.
+  const fineSplits = new Map<string, FineShare[]>();
   if (rule.link === "student") {
-    const wanted = lines.map((l) => ({ line: l, id: (answers[answerKey("student", l.id)] ?? "").trim() }));
+    for (const line of lines) {
+      const raw = answers[answerKey("split", line.id)];
+      if (!raw) continue;
+      if (line.direction !== "in") return { ok: false, error: `${say(line)} is money going out, so it cannot be split between students.` };
+      const shares = parseFineShares(raw);
+      if (!shares || shares.length < 2) return { ok: false, error: `Add at least two students for ${say(line)}.` };
+      const found = await db
+        .select({ id: students.id, centerId: students.centerId })
+        .from(students)
+        .where(and(inArray(students.id, [...new Set(shares.map((s) => s.studentId))]), isNull(students.deletedAt)));
+      const byId = new Map(found.map((s) => [s.id, s]));
+      const scope = scopeFor(actor, "finance.record");
+      for (const share of shares) {
+        const student = byId.get(share.studentId);
+        if (!student) return { ok: false, error: `A student chosen for ${say(line)} was not found.` };
+        if (scope === "center" && !actor.centerIds.includes(student.centerId)) return { ok: false, error: `A student for ${say(line)} is outside your centres.` };
+      }
+      fineSplits.set(line.id, shares);
+    }
+  }
+
+  if (rule.link === "student") {
+    const wanted = lines.filter((l) => !fineSplits.has(l.id)).map((l) => ({ line: l, id: (answers[answerKey("student", l.id)] ?? "").trim() }));
     const missing = wanted.find((w) => !w.id);
     if (missing) return { ok: false, error: `Choose which student ${say(missing.line)} is from.` };
     const found = await db
@@ -207,7 +247,17 @@ export async function categoriseWithLinks(input: {
         }
         split++;
       }
-      const rest = lines.filter((l) => !splits.has(l.id));
+      for (const line of lines) {
+        const shares = fineSplits.get(line.id);
+        if (!shares) continue;
+        try {
+          await splitFineLine(tx, { line, shares, category: input.choice, centerId: input.centerId ?? null, userId: actor.id });
+        } catch (error) {
+          throw new Refused(`${say(line)}: ${error instanceof Error ? error.message : "could not be split."}`);
+        }
+        split++;
+      }
+      const rest = lines.filter((l) => !splits.has(l.id) && !fineSplits.has(l.id));
       const others = rest.length
         ? await resolveBankLines(tx, {
             lines: rest,

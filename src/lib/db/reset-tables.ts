@@ -181,6 +181,7 @@ export const DATA_TABLES = [
   "bank_balance_checks",
   "cash_counts",
   "finance_transaction_comments",
+  "finance_entry_students",
   "finance_transactions",
   "bank_statement_lines",
   "contact_list_members",

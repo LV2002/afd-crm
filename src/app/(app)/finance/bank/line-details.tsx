@@ -28,7 +28,8 @@ const toPaise = (rupees: string): number => Math.round((Number(rupees.replace(/,
  * gateway settles them together). The amounts the students paid, less what
  * the gateway kept, must come to exactly what the bank received.
  */
-function SplitEditor({ line, gateways }: { line: PendingLine; gateways: GatewayAccount[] }) {
+function SplitEditor({ line, gateways, mode }: { line: PendingLine; gateways: GatewayAccount[]; mode: "fee" | "fine" }) {
+  const fine = mode === "fine";
   const [rows, setRows] = useState<Row[]>([
     { key: 1, option: null, rupees: "" },
     { key: 2, option: null, rupees: "" },
@@ -37,28 +38,32 @@ function SplitEditor({ line, gateways }: { line: PendingLine; gateways: GatewayA
   const [gateway, setGateway] = useState(gateways[0]?.id ?? "");
 
   const gross = rows.reduce((sum, r) => sum + toPaise(r.rupees), 0);
-  const left = line.amountPaise - (gross - toPaise(fee));
-  const allocations = rows.filter((r) => r.option && toPaise(r.rupees) > 0).map((r) => ({ enrolmentId: r.option!.id, amountPaise: toPaise(r.rupees) }));
+  const left = line.amountPaise - (gross - (fine ? 0 : toPaise(fee)));
+  const allocations = rows
+    .filter((r) => r.option && toPaise(r.rupees) > 0)
+    .map((r) => (fine ? { studentId: r.option!.id, amountPaise: toPaise(r.rupees) } : { enrolmentId: r.option!.id, amountPaise: toPaise(r.rupees) }));
   const set = (key: number, patch: Partial<Row>) => setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   return (
     <div className="flex w-full flex-col gap-2 rounded-md border bg-background p-3">
       <input type="hidden" name={`split:${line.id}`} value={JSON.stringify(allocations)} />
-      <input type="hidden" name={`gateway:${line.id}`} value={gateway} />
-      <input type="hidden" name={`gatewayFee:${line.id}`} value={fee} />
+      {!fine && <input type="hidden" name={`gateway:${line.id}`} value={gateway} />}
+      {!fine && <input type="hidden" name={`gatewayFee:${line.id}`} value={fee} />}
       <p className="text-xs text-muted-foreground">
-        Enter what each student paid. The gateway&apos;s charge comes off, and what is left must equal the {formatINR(line.amountPaise)} the bank received.
+        {fine
+          ? `Enter how much of this each student owes. The amounts must add up to the ${formatINR(line.amountPaise)} the bank received. It stays one line in the books, with each student's share recorded against it.`
+          : `Enter what each student paid. The gateway's charge comes off, and what is left must equal the ${formatINR(line.amountPaise)} the bank received.`}
       </p>
       {rows.map((r) => (
         <div key={r.key} className="flex flex-wrap items-center gap-2">
-          <PayeePicker kind="enrolment" lineId={`${line.id}-${r.key}`} hiddenName={null} onPick={(option) => set(r.key, { option })} />
+          <PayeePicker kind={fine ? "student" : "enrolment"} lineId={`${line.id}-${r.key}`} hiddenName={null} onPick={(option) => set(r.key, { option })} />
           <input
             value={r.rupees}
             onChange={(e) => set(r.key, { rupees: e.target.value })}
             inputMode="decimal"
-            placeholder="₹ paid"
+            placeholder={fine ? "₹ owed" : "₹ paid"}
             className="h-9 w-28 rounded-md border bg-background px-2 text-sm"
-            aria-label="Amount this student paid"
+            aria-label={fine ? "Amount this student owes" : "Amount this student paid"}
           />
           {rows.length > 1 && (
             <button type="button" className="text-xs underline" onClick={() => setRows((prev) => prev.filter((x) => x.key !== r.key))}>
@@ -71,6 +76,8 @@ function SplitEditor({ line, gateways }: { line: PendingLine; gateways: GatewayA
         + Add another student
       </button>
       <div className="flex flex-wrap items-center gap-3 text-sm">
+        {!fine && (
+          <>
         <label className="flex items-center gap-2">
           <span className="text-muted-foreground">Gateway charge</span>
           <input value={fee} onChange={(e) => setFee(e.target.value)} inputMode="decimal" placeholder="₹ 0" className="h-9 w-24 rounded-md border bg-background px-2 text-sm" />
@@ -86,6 +93,8 @@ function SplitEditor({ line, gateways }: { line: PendingLine; gateways: GatewayA
             ))}
           </select>
         </label>
+          </>
+        )}
         <span className={left === 0 ? "font-medium text-green-700 dark:text-green-400" : "font-medium text-destructive"}>
           {left === 0 ? "Adds up" : left > 0 ? `${formatINR(left)} still to assign` : `${formatINR(-left)} too much`}
         </span>
@@ -106,7 +115,8 @@ export function LineDetails({
   pickerKind: PayeeKind | null;
   gateways: GatewayAccount[];
 }) {
-  const canSplit = rule?.link === "enrolment" && line.direction === "in";
+  // A fee settled together by a gateway, or a late-fee credit that is really several students' fines.
+  const canSplit = (rule?.link === "enrolment" || rule?.link === "student") && line.direction === "in";
   const [splitting, setSplitting] = useState(false);
 
   return (
@@ -141,7 +151,7 @@ export function LineDetails({
           aria-label="Comment"
         />
       </div>
-      {splitting && <SplitEditor line={line} gateways={gateways} />}
+      {splitting && <SplitEditor line={line} gateways={gateways} mode={rule?.link === "student" ? "fine" : "fee"} />}
     </div>
   );
 }
