@@ -308,6 +308,31 @@ export const bankStatementLines = pgTable(
 );
 
 /**
+ * One bank credit that is really several students' late-fee fines. The ledger
+ * keeps a single entry (it has to pair with the one statement line); this says
+ * how much of it each student owed. Rows add up to the entry's amount, and are
+ * never edited or deleted. See migration 0161.
+ */
+export const financeEntryStudents = pgTable(
+  "finance_entry_students",
+  {
+    id: idColumn(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => financeTransactions.id, { onDelete: "restrict" }),
+    studentId: uuid("student_id").references(() => students.id, { onDelete: "set null" }),
+    studentName: text("student_name").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("finance_entry_students_txn_idx").on(t.transactionId),
+    index("finance_entry_students_student_idx").on(t.studentId),
+    check("finance_entry_students_amount_check", sql`${t.amountPaise} > 0`),
+  ],
+);
+
+/**
  * A note on a transaction: which mobile this bill is for, why it was a
  * refund. The ledger rows themselves are never edited, so the explanation
  * lives beside them, and unlike them it can be corrected. Every edit is

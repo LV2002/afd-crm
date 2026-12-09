@@ -5039,3 +5039,11 @@ Vercel runs migrations on every build, previews included, against the one databa
 - **Read on the direct connection**, so a composer who cannot see the excluded list still has its members kept out. It only removes people.
 - Counted as "N are on a list you chose to leave out" in the preview; recorded in the broadcast audit row.
 - Not done: automations and flows have no equivalent yet.
+
+2026-12-09 · [finance] Splitting a late-fee fine between students when categorising a bank line. Leon: reconciling statement imports, "I should be able to split late fee fines between students also". Until now only a fee credit (category that links to an admission) could be split, through a payment gateway; a fine (category that tags a student) could be tagged to exactly one. Decisions:
+- **Same "Split between several students" tick, now also offered for a category that tags a student** (money in only). Enter each student's share; they must add up to the line to the paisa, or it is refused with how much is left/over.
+- **One ledger entry, many shares.** The bank shows one line and reconciliation pairs line↔entry one to one, so the books keep a single entry for the full amount and `finance_entry_students` (migration 0161) holds each student's share. Append-only, no update/delete policy; correcting a wrong split is a reversal of the entry. The entry's student label reads "A, B +2 more".
+- **No clearing account, no receipt, no fee record**: a fine is only tagged to the student, as before. (A fee split still goes through the gateway account.)
+- **At least two students**; a single student is the ordinary tag. The same student twice is refused.
+- Scope: a centre-scoped person can only pick students in their centres.
+- Not done: no per-student fines screen reads these shares yet (the ledger shows the label); reversing a split entry does not write negative shares.
