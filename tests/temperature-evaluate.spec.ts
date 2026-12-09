@@ -83,6 +83,7 @@ function baseLead(overrides: Partial<Lead> = {}): Lead {
     profileFormSentAt: null,
     profileFormSubmittedAt: null,
     profileContactsSyncedAt: null,
+    profileFormAppliedAt: null,
     profileFormData: null,
     profileFormReviewedAt: null,
     profileFormReviewedBy: null,
