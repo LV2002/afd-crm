@@ -14,6 +14,7 @@ import { downloadPendingMedia } from "@/lib/whatsapp/inbound-media";
 import { recordOutboundTemplate } from "@/lib/whatsapp/record-outbound";
 import { alreadyReceived, describeWhen, recordTemplateSend, repeatWindowDays } from "@/lib/whatsapp/repeat-guard";
 import { suppressedAmong } from "@/lib/whatsapp/opt-out";
+import { phonesOnLists } from "@/lib/whatsapp/exclude-lists";
 import { sendTemplateMessage } from "@/lib/integrations/whatsapp/client";
 
 export const dynamic = "force-dynamic";
@@ -110,6 +111,7 @@ async function run(request: Request) {
       templateLanguage: whatsappBroadcasts.templateLanguage,
       templateNameB: whatsappBroadcasts.templateNameB,
       allowRepeat: whatsappBroadcasts.allowRepeat,
+      excludeListIds: whatsappBroadcasts.excludeListIds,
       templateLanguageB: whatsappBroadcasts.templateLanguageB,
       variant: whatsappBroadcastRecipients.variant,
       bodyParam: whatsappBroadcasts.bodyParam,
@@ -182,9 +184,30 @@ async function run(request: Request) {
     rows.map((row) => row.contactId).filter((id): id is string => Boolean(id)),
   );
 
+  // The lists a broadcast was told to leave out, asked again now: somebody can
+  // be added to one between composing and sending, and they must not get it.
+  const excludedByBroadcast = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (excludedByBroadcast.has(row.broadcastId)) continue;
+    excludedByBroadcast.set(row.broadcastId, await phonesOnLists(row.excludeListIds ?? []));
+  }
+
   for (const row of rows) {
     touchedBroadcastIds.add(row.broadcastId);
     try {
+      if (excludedByBroadcast.get(row.broadcastId)?.has(normalizePhone(row.phone) ?? row.phone)) {
+        await db
+          .update(whatsappBroadcastRecipients)
+          .set({ status: "failed", errorMessage: "Skipped: on a list this broadcast leaves out." })
+          .where(eq(whatsappBroadcastRecipients.id, row.recipientId));
+        await db
+          .update(whatsappBroadcasts)
+          .set({ failedCount: sql`${whatsappBroadcasts.failedCount} + 1` })
+          .where(eq(whatsappBroadcasts.id, row.broadcastId));
+        suppressedCount += 1;
+        continue;
+      }
+
       if (row.contactId && !stillMessageable.has(row.contactId)) {
         await db
           .update(whatsappBroadcastRecipients)

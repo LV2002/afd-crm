@@ -5030,3 +5030,12 @@ Vercel runs migrations on every build, previews included, against the one databa
 - **Visible:** a timeline note ("Updated from the student's profile form — Name: “x” → “y”"; phones and emails shown as "added", not spelled out) and a `lead.profile_form_applied` audit row.
 - **Backfill:** forms already submitted are applied by the hourly `profile-contacts` job, before contacts are synced.
 - **Known gap:** contacts created earlier for a student (Students/Parents lists) may keep the old name; `saveContact` never overwrites names.
+
+2026-12-09 · [whatsapp] Broadcasts can leave out people on chosen database lists. Leon: "send to database 2, but if they're also in database 1, skip them." Decisions:
+- **By number, not by row.** Anyone whose number is on an excluded list is skipped, however they got into the audience (database, lead or student). It is the person who must not be messaged, and the same person can be several records.
+- **Works for every audience** (Leads, Students, Database), not only Database; the picker lists all active lists. Excluded lists do not need to be "agreed to WhatsApp" (we are not messaging them).
+- **A list cannot be both sent to and left out:** refused with a message; the form un-ticks the other side.
+- **Asked again at send time** (`whatsapp_broadcasts.exclude_list_ids`, migration 0160): a person added to the excluded list after composing, or while a scheduled/long send drains, is skipped with "Skipped: on a list this broadcast leaves out."
+- **Read on the direct connection**, so a composer who cannot see the excluded list still has its members kept out. It only removes people.
+- Counted as "N are on a list you chose to leave out" in the preview; recorded in the broadcast audit row.
+- Not done: automations and flows have no equivalent yet.

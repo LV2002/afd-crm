@@ -57,6 +57,8 @@ function specFrom(formData: FormData): AudienceSpec | null {
       entity === "contact"
         ? formData.getAll("listIds").map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
         : undefined,
+    // Any audience can leave out the people on certain database lists.
+    excludeListIds: formData.getAll("excludeListIds").map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)),
   };
 }
 
@@ -69,6 +71,8 @@ export interface AudiencePreview {
   noConsent: number;
   /** Database only: already a lead, so left to the leads audience. */
   alreadyLeads?: number;
+  /** On a list this broadcast is told to leave out. */
+  onExcludedList?: number;
   /** Already got this template within the repeat window (whichever list or record they came from), so left out. */
   alreadyReceived?: number;
   /** A few names, so somebody can sanity-check that the filters mean what they think. */
@@ -200,6 +204,7 @@ export async function previewAudience(formData: FormData): Promise<AudiencePrevi
       duplicatePhone: skipped.duplicatePhone,
       noConsent: skipped.noConsent,
       alreadyLeads: skipped.alreadyLeads,
+      onExcludedList: skipped.onExcludedList,
       alreadyReceived: filtered.repeats,
       sample: members.slice(0, 5).map((member) => member.name),
       sampleValues,
@@ -380,6 +385,7 @@ export async function createBroadcast(
       audience_entity: spec.entity,
       audience_filters: spec.filters,
       audience_list_ids: spec.entity === "contact" ? (spec.listIds ?? []) : null,
+      exclude_list_ids: (spec.excludeListIds ?? []).length > 0 ? spec.excludeListIds : null,
       template_name: templateName.trim(),
       template_language:
         typeof templateLanguage === "string" && templateLanguage.trim()
@@ -445,6 +451,8 @@ export async function createBroadcast(
       entity: spec.entity,
       filters: spec.filters,
       lists: spec.listIds ?? null,
+      excludeLists: spec.excludeListIds ?? null,
+      leftOutOnExcludedList: audience.skipped.onExcludedList,
       templateName: templateName.trim(),
       templateNameB: templateNameB || null,
       headerMedia: headerMedia?.fileName ?? null,

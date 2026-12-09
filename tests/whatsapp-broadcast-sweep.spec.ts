@@ -32,7 +32,7 @@ vi.mock("../src/lib/integrations/whatsapp/client", () => ({
 const { sendTemplateMessage } = await import("../src/lib/integrations/whatsapp/client");
 const { GET } = await import("../src/app/api/cron/whatsapp-broadcast-sweep/route");
 const { db } = await import("../src/lib/db/client");
-const { leads, profiles, roles, tags, whatsappBroadcastRecipients, whatsappBroadcasts, whatsappTemplateSends } = await import("../src/lib/db/schema");
+const { contactListMembers, contactLists, contacts, leads, profiles, roles, tags, whatsappBroadcastRecipients, whatsappBroadcasts, whatsappTemplateSends } = await import("../src/lib/db/schema");
 const { setIntegrationCredential, deleteIntegrationCredential } = await import("../src/lib/integrations/credentials");
 
 const MARKER = "WhatsAppBroadcastSweepTest";
@@ -378,5 +378,37 @@ describe("GET /api/cron/whatsapp-broadcast-sweep", () => {
 
     const [recipient] = await db.select().from(whatsappBroadcastRecipients).where(eq(whatsappBroadcastRecipients.leadId, leadId));
     expect(recipient.status).toBe("queued");
+  });
+  it("does not send to somebody who was added to a list the broadcast leaves out after it was composed", async () => {
+    vi.mocked(sendTemplateMessage).mockResolvedValue("wamid.x");
+    const [list] = await db.insert(contactLists).values({ name: `${MARKER} excluded list` }).returning({ id: contactLists.id });
+    const [c] = await db.insert(contacts).values({ name: `${MARKER} contact`, phone: "+919847600405" }).returning({ id: contacts.id });
+    try {
+      const broadcastId = await makeBroadcast("exclude");
+      await db.update(whatsappBroadcasts).set({ excludeListIds: [list.id] }).where(eq(whatsappBroadcasts.id, broadcastId));
+      const stays = await makeLead("exclude-out", "+919847600405", counsellorId);
+      const goesPhone = `+9198${String(Math.floor(Math.random() * 90000000) + 10000000)}`;
+      const goes = await makeLead("exclude-in", goesPhone, counsellorId);
+      await db.insert(whatsappBroadcastRecipients).values([
+        { broadcastId, leadId: stays, phone: "+919847600405", status: "queued" },
+        { broadcastId, leadId: goes, phone: goesPhone, status: "queued" },
+      ]);
+      // Added to the excluded list only now, after the audience was frozen.
+      await db.insert(contactListMembers).values({ contactId: c.id, listId: list.id });
+
+      await GET(request());
+
+      const [skippedRow] = await db.select().from(whatsappBroadcastRecipients).where(eq(whatsappBroadcastRecipients.leadId, stays));
+      const [sentRow] = await db.select().from(whatsappBroadcastRecipients).where(eq(whatsappBroadcastRecipients.leadId, goes));
+      expect(skippedRow.status).toBe("failed");
+      expect(skippedRow.errorMessage).toMatch(/leaves out/);
+      expect(sentRow.errorMessage ?? "").toBe("");
+      expect(sentRow.status).toBe("sent");
+      expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      await db.delete(contactListMembers).where(eq(contactListMembers.contactId, c.id));
+      await db.delete(contacts).where(eq(contacts.id, c.id));
+      await db.delete(contactLists).where(eq(contactLists.id, list.id));
+    }
   });
 });
