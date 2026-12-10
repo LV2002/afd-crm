@@ -19,6 +19,7 @@ const TABS: Tab[] = [
   { href: "/finance/reports/year", label: "Yearly" },
   { href: "/finance/reports/cash-flow", label: "Cash flow" },
   { href: "/finance/transactions", label: "Transactions" },
+  { href: "/finance/fines", label: "Fines" },
   { href: "/finance/ledger", label: "Account ledger" },
   { href: "/finance/reconcile", label: "Reconciliation" },
   { href: "/finance/bank", label: "Bank import", needs: "record" },

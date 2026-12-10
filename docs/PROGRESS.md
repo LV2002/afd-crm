@@ -9335,4 +9335,8 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 
 ## Split a fine between students (2026-12-09)
 - Bank → To categorise: a category that tags a student now offers "Split between several students" for credits. One ledger entry, each student's share in `finance_entry_students` (migration 0161; stacked on 0159/0160 from #190/#191). `lib/finance/split-fine.ts`. Tests in bank-line-features.
-- Not done: a per-student view of fines; reversing a split entry does not write negative shares.
+- Reversing a split entry does not write negative shares; the fines view ignores reversed entries instead.
+
+## Fines by student (2026-12-10)
+- Finance → Fines: per-student totals of fines (own entries + shares of split credits), filter by dates, category and name, entries expandable. A Fines card on each student's profile (finance.read, centre-limited). `lib/finance/student-fines.ts`. Stacked on the fine-split PR (#192), which adds the shares table.
+- Not done: "still owed" (there is no fine-due record), and no export.
