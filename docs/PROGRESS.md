@@ -9340,3 +9340,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Fines by student (2026-12-10)
 - Finance → Fines: per-student totals of fines (own entries + shares of split credits), filter by dates, category and name, entries expandable. A Fines card on each student's profile (finance.read, centre-limited). `lib/finance/student-fines.ts`. Stacked on the fine-split PR (#192), which adds the shares table.
 - Not done: "still owed" (there is no fine-due record), and no export.
+
+## Excel export per database list (2026-12-10)
+- Database → a list → "Download as Excel" (also on the list's edit page). New permission `contact.export` (admin, co-admin). Audited; phones masked unless `lead.reveal_phone`. `lib/contacts/export-workbook.ts`, route `database/lists/[id]/export`, migration 0162, `exceljs`.
+- Not done: export of a filtered view or several lists; the route itself is untested end to end (the file builder and permission grants are tested).
