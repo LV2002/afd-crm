@@ -14,6 +14,25 @@ export const dynamic = "force-dynamic";
 
 const PAGE_SIZES = [50, 100, 200] as const;
 
+/**
+ * The columns that can be sorted, and what each sorts on. Sorting happens in
+ * the query, not in the browser: the table is paged, so sorting only the 50
+ * rows on screen would put the wrong people first. An allow-list, because the
+ * value comes from the address bar. "Lists" is not here: a person can be on
+ * several, and the database cannot order by a to-many relation. "Lead?" sorts
+ * on the stored link (moved or merged); a match found by phone is worked out
+ * per page and has nothing to sort on.
+ */
+const SORTS = {
+  name: "name",
+  phone: "phone",
+  class: "fields->>education_status",
+  city: "fields->>city",
+  lead: "lead_id",
+} as const;
+type SortKey = keyof typeof SORTS;
+const isSortKey = (v: string): v is SortKey => Object.prototype.hasOwnProperty.call(SORTS, v);
+
 interface DbContact {
   id: string;
   name: string;
@@ -50,6 +69,8 @@ export default async function DatabasePage({
   const requestedSize = Number(one("size"));
   const size = (PAGE_SIZES as readonly number[]).includes(requestedSize) ? requestedSize : PAGE_SIZES[0];
   const page = Math.max(1, Number(one("page")) || 1);
+  const sort: SortKey | "" = isSortKey(one("sort")) ? (one("sort") as SortKey) : "";
+  const dir: "asc" | "desc" = one("dir") === "desc" ? "desc" : "asc";
 
   const supabase = await createClient();
 
@@ -79,8 +100,10 @@ export default async function DatabasePage({
       `id, name, phone, email, fields, lead_id, linked_how, contact_list_members${listFilter ? "!inner" : ""}(list_id)`,
       { count: "exact" },
     )
-    .order("created_at", { ascending: false })
     .range((page - 1) * size, page * size - 1);
+  // Empty values go last either way, and ties fall back to newest first so paging is stable.
+  if (sort) query = query.order(SORTS[sort], { ascending: dir === "asc", nullsFirst: false });
+  query = query.order("created_at", { ascending: false }).order("id");
   if (listFilter) query = query.eq("contact_list_members.list_id", listFilter);
   if (q) query = query.or(`name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`);
   if (status === "linked") query = query.not("lead_id", "is", null);
@@ -122,7 +145,21 @@ export default async function DatabasePage({
   });
 
   const lastPage = Math.max(1, Math.ceil(total / size));
-  const base = { list: listFilter, q: one("q"), status, size: size === PAGE_SIZES[0] ? undefined : size };
+  const base = {
+    list: listFilter,
+    q: one("q"),
+    status,
+    size: size === PAGE_SIZES[0] ? undefined : size,
+    sort: sort || undefined,
+    dir: sort && dir === "desc" ? "desc" : undefined,
+  };
+  // Clicking a header sorts by it; clicking it again reverses. Back to page 1 either way.
+  const sortHrefs = Object.fromEntries(
+    (Object.keys(SORTS) as SortKey[]).map((key) => [
+      key,
+      href({ ...base, sort: key, dir: sort === key && dir === "asc" ? "desc" : undefined, page: undefined }),
+    ]),
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -132,7 +169,7 @@ export default async function DatabasePage({
           options={lists.map((l) => ({ value: l.id, label: `${l.name} (${countByList.get(l.id) ?? 0})` }))}
           current={listFilter}
           basePath="/database"
-          params={{ q: one("q"), status, size: size === PAGE_SIZES[0] ? undefined : size }}
+          params={{ q: one("q"), status, size: size === PAGE_SIZES[0] ? undefined : size, sort: sort || undefined, dir: sort && dir === "desc" ? "desc" : undefined }}
           allLabel="Everyone"
         />
         {lists.length === 0 && (
@@ -149,6 +186,8 @@ export default async function DatabasePage({
 
       <form method="get" action="/database" className="flex flex-wrap items-center gap-2">
         {listFilter && <input type="hidden" name="list" value={listFilter} />}
+        {sort && <input type="hidden" name="sort" value={sort} />}
+        {sort && dir === "desc" && <input type="hidden" name="dir" value="desc" />}
         <input
           name="q"
           defaultValue={one("q")}
@@ -172,6 +211,8 @@ export default async function DatabasePage({
         canReveal={can(user, "lead.reveal_phone")}
         canManage={can(user, "contact.manage")}
         lists={lists.map((l) => ({ id: l.id, name: l.name, automatic: l.auto_role === "students" || l.auto_role === "parents" }))}
+        sort={sort ? { key: sort, dir } : null}
+        sortHrefs={sortHrefs}
         currentList={listFilter ? (lists.find((l) => l.id === listFilter) ?? null) : null}
       />
 

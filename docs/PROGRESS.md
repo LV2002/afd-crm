@@ -9328,3 +9328,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Profile form updates the lead (2026-12-09)
 - On submission (and, for forms already submitted, in the hourly `profile-contacts` job) the lead takes the student's details: name replaced, other fields fill-blank-only, identity phone never touched, applied once. Timeline note + audit row. `lib/profile-form/apply-to-lead.ts`, migration 0159, tests in `tests/profile-form-applies-to-lead.spec.ts`.
 - Not done: renaming contacts already created from the form before this change.
+
+## Database table: sort by column (2026-12-10)
+- Database → Contacts: click Name, Phone, Class, City or Lead? to sort (click again to reverse; empty values last). Done in the query, so it sorts the whole database, not just the page on screen; the choice survives paging, search and the list filter (`?sort=&dir=`).
+- Not sortable: **Lists** (a person can be on several; use the list filter). **Lead?** sorts on moved/merged only; "already a lead" by phone match is computed per page.
