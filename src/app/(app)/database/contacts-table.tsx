@@ -40,6 +40,8 @@ export function ContactsTable({
   canManage,
   lists = [],
   currentList = null,
+  sort = null,
+  sortHrefs = {},
 }: {
   rows: ContactRow[];
   canPromote: boolean;
@@ -48,6 +50,10 @@ export function ContactsTable({
   lists?: ListOption[];
   /** The list being viewed, when one is chosen: what "remove" and "move" take people off. */
   currentList?: { id: string; name: string } | null;
+  /** The column the list is sorted by, and which way. */
+  sort?: { key: string; dir: "asc" | "desc" } | null;
+  /** Where clicking each sortable header goes. A column with no entry is not sortable. */
+  sortHrefs?: Record<string, string>;
 }) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -188,12 +194,12 @@ export function ContactsTable({
                 />
               </TableHead>
             )}
-            <TableHead>Name</TableHead>
-            <TableHead>Phone</TableHead>
-            <TableHead>Class</TableHead>
-            <TableHead>City</TableHead>
-            <TableHead>Lists</TableHead>
-            <TableHead>Lead?</TableHead>
+            <SortableHead id="name" label="Name" sort={sort} hrefs={sortHrefs} />
+            <SortableHead id="phone" label="Phone" sort={sort} hrefs={sortHrefs} />
+            <SortableHead id="class" label="Class" sort={sort} hrefs={sortHrefs} />
+            <SortableHead id="city" label="City" sort={sort} hrefs={sortHrefs} />
+            <TableHead title="A person can be on several lists, so this column can't be sorted. Use the list filter above instead.">Lists</TableHead>
+            <SortableHead id="lead" label="Lead?" sort={sort} hrefs={sortHrefs} />
             {canPromote && <TableHead className="text-right" />}
           </TableRow>
         </TableHeader>
@@ -261,6 +267,30 @@ export function ContactsTable({
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+function SortableHead({
+  id,
+  label,
+  sort,
+  hrefs,
+}: {
+  id: string;
+  label: string;
+  sort: { key: string; dir: "asc" | "desc" } | null;
+  hrefs: Record<string, string>;
+}) {
+  const active = sort?.key === id;
+  return (
+    <TableHead aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <Link href={hrefs[id] ?? "#"} className="inline-flex items-center gap-1 hover:underline" title={`Sort by ${label.toLowerCase()}`}>
+        {label}
+        <span aria-hidden className={active ? "text-foreground" : "text-muted-foreground/50"}>
+          {active ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </Link>
+    </TableHead>
   );
 }
 
