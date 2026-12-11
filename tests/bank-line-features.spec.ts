@@ -18,6 +18,8 @@ const { ruleFromMetadata } = await import("../src/lib/finance/category-links");
 const { moveLinesToAccount } = await import("../src/lib/finance/move-money");
 const { splitCreditLine, splitShortfall } = await import("../src/lib/finance/split-line");
 const { fineLabel, fineShortfall, splitFineLine } = await import("../src/lib/finance/split-fine");
+const { getFineRows, totalsByStudent } = await import("../src/lib/finance/student-fines");
+const { postEntry, reverseTransaction } = await import("../src/lib/finance/post");
 const { addComment, cleanComment, editComment } = await import("../src/lib/finance/comments");
 const { recordPayment } = await import("../src/lib/enrolment/record-payment");
 const { createTestUsers } = await import("./helpers/fixture-users");
@@ -323,6 +325,57 @@ describe("one credit that is several students' late-fee fines", () => {
     });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/UPI-FINES BAD.*not yet assigned/);
+  });
+});
+
+describe("fines by student", () => {
+  const tagged = (studentId: string, name: string, amountPaise: number, over: Record<string, unknown> = {}) =>
+    db.transaction((tx) =>
+      postEntry(tx, {
+        occurredOn: "2026-11-10", direction: "in", kind: "other_income", accountId: bank, category: "Late Fee / Penalty Collected",
+        amountPaise, description: "late fee", studentId, studentName: name, recordedBy: userId, ...over,
+      }),
+    );
+
+  it("adds a student's own fines and their share of a split credit, and nothing else", async () => {
+    const [a, b, c] = studentIds;
+    // Earlier tests in this file already fined some of these students, so measure what THIS adds.
+    const totals = async () => {
+      const rows = await getFineRows({ centerIds: [centerId] });
+      return new Map(totalsByStudent(rows.filter((r) => studentIds.includes(r.studentId ?? ""))).map((t) => [t.studentId, t]));
+    };
+    const before = await totals();
+    const at = (m: Map<string | null, { count: number; totalPaise: number }>, id: string) => m.get(id) ?? { count: 0, totalPaise: 0 };
+
+    await tagged(a, `${MARK} A`, 10_000);
+    const l = await line(31, bank, { amountPaise: 50_000, particulars: "UPI-FINES SPLIT FOR TOTALS" });
+    await db.transaction((tx) => splitFineLine(tx, { line: l, shares: [{ studentId: a, amountPaise: 30_000 }, { studentId: b, amountPaise: 20_000 }], category: "Late Fee / Penalty Collected", userId }));
+    // Not a fine: money going out, tagged to a student.
+    await tagged(c, `${MARK} C`, 99_000, { direction: "out", kind: "expense" });
+
+    const after = await totals();
+    expect(at(after, a).count - at(before, a).count).toBe(2);
+    expect(at(after, a).totalPaise - at(before, a).totalPaise).toBe(40_000);
+    expect(at(after, b).count - at(before, b).count).toBe(1);
+    expect(at(after, b).totalPaise - at(before, b).totalPaise).toBe(20_000);
+    expect(at(after, c)).toEqual(at(before, c));
+    expect(after.get(b)!.entries.some((e) => e.split)).toBe(true);
+  });
+
+  it("leaves out a fine that was reversed, and the reversal", async () => {
+    const [, , c] = studentIds;
+    const e = await tagged(c, `${MARK} C`, 7_700);
+    expect((await getFineRows({ centerIds: [centerId], studentId: c })).map((r) => r.amountPaise)).toEqual([7_700]);
+    await db.transaction((tx) => reverseTransaction(tx, { transactionId: e.id, reason: "entered by mistake", recordedBy: userId }));
+    expect(await getFineRows({ centerIds: [centerId], studentId: c })).toEqual([]);
+  });
+
+  it("is limited to the centres the person may see, and to the dates and category asked for", async () => {
+    const [a] = studentIds;
+    expect((await getFineRows({ centerIds: [], studentId: a })).length).toBe(0);
+    expect((await getFineRows({ centerIds: null, studentId: a, from: "2027-01-01" })).length).toBe(0);
+    expect((await getFineRows({ centerIds: [centerId], studentId: a, category: "Nothing Like This" })).length).toBe(0);
+    expect((await getFineRows({ centerIds: [centerId], studentId: a, from: "2026-11-01", to: "2026-11-30" })).length).toBeGreaterThan(0);
   });
 });
 

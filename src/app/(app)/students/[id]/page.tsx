@@ -20,6 +20,7 @@ import { formatDateIST } from "@/lib/format/date";
 import { listAttachments } from "@/lib/storage/attachments";
 import { createClient } from "@/lib/supabase/server";
 
+import { StudentFinesPanel } from "./student-fines-panel";
 import { StudentEditForm } from "./student-edit-form";
 import type { StudentDetailRow } from "./types";
 
@@ -201,6 +202,8 @@ export default async function StudentDetailPage({ params }: { params: Promise<{ 
           />
         </div>
       )}
+
+      {can(user, "finance.read") && <StudentFinesPanel studentId={id} user={user} />}
 
       {canReadFiles && (
         <div className="flex flex-col gap-3">

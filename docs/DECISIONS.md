@@ -5046,4 +5046,11 @@ Vercel runs migrations on every build, previews included, against the one databa
 - **No clearing account, no receipt, no fee record**: a fine is only tagged to the student, as before. (A fee split still goes through the gateway account.)
 - **At least two students**; a single student is the ordinary tag. The same student twice is refused.
 - Scope: a centre-scoped person can only pick students in their centres.
-- Not done: no per-student fines screen reads these shares yet (the ledger shows the label); reversing a split entry does not write negative shares.
+- Per-student view built the next day (see below). Reversing a split entry does not write negative shares; the view instead ignores any entry that has been reversed.
+
+2026-12-10 · [finance] Fines by student. Leon asked for a per-student fines view to go with splitting.
+- **A "fine" is money in, tagged to a student, with no payment or admission behind it** (so fee payments never appear). Read from the ledger, two ways: an entry tagged to one student, and each student's share of a split credit (`finance_entry_students`). It cannot disagree with the books because it is derived, not stored.
+- **A reversed entry, and the reversal, count for nothing**, so a fine entered by mistake and corrected leaves the student owing nothing. This is why reversing a split needs no negative shares.
+- **Categories are not hard-coded as "fines".** Anything money-in tagged to a student shows, with a category filter (so Late Fee / Penalty and Workshop income can be told apart).
+- **Where:** Finance → Fines (per student, with date, category and name filters and expandable entries), and a Fines card on the student's profile for anyone with finance.read, limited to their centres; hidden when there is nothing.
+- This shows what was **charged/collected**, not what is still owed: there is no "fine due" record to compare it with.
