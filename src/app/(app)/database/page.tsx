@@ -135,6 +135,11 @@ export default async function DatabasePage({
           params={{ q: one("q"), status, size: size === PAGE_SIZES[0] ? undefined : size }}
           allLabel="Everyone"
         />
+        {listFilter && can(user, "contact.export") && (
+          <a href={`/database/lists/${listFilter}/export`} className="text-sm underline" download>
+            Download this list as Excel
+          </a>
+        )}
         {lists.length === 0 && (
           <span className="text-muted-foreground">
             No lists yet.{" "}

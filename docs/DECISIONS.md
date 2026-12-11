@@ -5054,3 +5054,12 @@ Vercel runs migrations on every build, previews included, against the one databa
 - **Categories are not hard-coded as "fines".** Anything money-in tagged to a student shows, with a category filter (so Late Fee / Penalty and Workshop income can be told apart).
 - **Where:** Finance → Fines (per student, with date, category and name filters and expandable entries), and a Fines card on the student's profile for anyone with finance.read, limited to their centres; hidden when there is nothing.
 - This shows what was **charged/collected**, not what is still owed: there is no "fine due" record to compare it with.
+
+2026-12-10 · [database] Excel export of each database list. Leon: "take an Excel export of each one of my databases individually."
+- **One .xlsx per list**, from the list's edit page and from Database when a list is chosen ("Download as Excel"). Columns: name, phone, email, every detail held about the person (labelled like the lead fields, dropdown values as their labels), whether they are a lead, date added. Not "everyone" in one file: the ask was per list, and a single dump of the whole database is the bulk-copy risk #6 exists for.
+- **New permission `contact.export`**, separate from `contact.read` (migration 0162), granted to admin and co-admin only. Counsellors and centre heads can read the database but not carry it away; grant it to a role in Settings if wanted. Reusing `lead.export` was rejected: centre heads hold it, and the contact database is institute-wide.
+- **Audited (#5)** as `contact.export` with the list and row count. **Phones masked (#6)** unless the person also holds `lead.reveal_phone`; this includes phone-type details stored in the contact's extra fields.
+- **Formula-safe:** every cell is written as text, so a name beginning `=`, `+`, `-` or `@` cannot run when the file is opened. Phone numbers keep their leading zeros.
+- Runs under the person's own session (RLS decides what they see). Read a thousand at a time; refuses above 100,000 rows.
+- Adds the `exceljs` dependency (the project had only a CSV library).
+- Not done: export of the filtered/searched view, of several lists at once, or of leads' own lists; no scheduled exports.

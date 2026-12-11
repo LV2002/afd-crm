@@ -424,6 +424,13 @@ export const PERMISSIONS = [
     description: "Add, edit, import and remove contacts, and create or archive lists.",
   },
   {
+    code: "contact.export",
+    label: "Download databases as Excel",
+    category: "Contacts",
+    description:
+      "Download any list in the contact database as an Excel file. Always audited. Full phone numbers are included only for people who may also reveal phone numbers.",
+  },
+  {
     code: "contact.promote",
     label: "Move contacts into leads",
     category: "Contacts",

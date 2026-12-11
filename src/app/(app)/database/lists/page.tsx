@@ -29,6 +29,7 @@ export default async function ListsPage({ searchParams }: { searchParams: Promis
   const chosenId = typeof picked === "string" ? picked : "";
   const user = (await getCurrentUser())!;
   const canManage = can(user, "contact.manage");
+  const canExport = can(user, "contact.export");
   const supabase = await createClient();
 
   const [{ data }, sources, { data: centerRows }] = await Promise.all([
@@ -98,6 +99,11 @@ export default async function ListsPage({ searchParams }: { searchParams: Promis
           .map((l) => (
             <div key={l.id} className="flex flex-col gap-1">
               <p className="text-sm text-muted-foreground">{countByList.get(l.id)?.toLocaleString("en-IN")} people</p>
+              {canExport && (
+                <a href={`/database/lists/${l.id}/export`} className="w-fit text-sm underline" download>
+                  Download as Excel
+                </a>
+              )}
               {l.use_for_ads && (
                 <p className="text-xs text-muted-foreground">
                   {(audiencesByList.get(l.id) ?? []).length === 0
