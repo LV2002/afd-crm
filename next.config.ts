@@ -24,6 +24,14 @@ const nextConfig: NextConfig = {
    * whole update.
    */
   outputFileTracingIncludes: {
+    /**
+     * The bank statement reader (pdfjs-dist) starts a "fake worker" by
+     * importing `pdf.worker.mjs` from a path it builds at runtime. Tracing
+     * cannot see that, so on Vercel the file was missing from the function
+     * and every PDF import failed with "Setting up fake worker failed:
+     * Cannot find module .../pdf.worker.mjs". Listed here so it ships.
+     */
+    "/finance/bank": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
     "/manual": ["./docs/manual/manual-staff.html"],
     "/manual/admin": ["./docs/manual/manual-admin.html"],
   },
