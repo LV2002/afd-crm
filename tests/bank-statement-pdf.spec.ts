@@ -124,3 +124,107 @@ describe("parseBankPdf", () => {
     expect(a.lines.map((l) => l.fingerprint)).toEqual(b.lines.map((l) => l.fingerprint));
   });
 });
+
+/**
+ * A second layout, drawn the way Federal Bank lays out a current-account
+ * statement: the header is stacked over two lines, the value date comes BEFORE
+ * the narration (and wrapped narration runs left under it), a separate D/C
+ * column says which way the money went, dates are "01-APR-2026", and amounts
+ * drop their trailing zeros ("5.9", "9764"). Every one of these defeated the
+ * reader once; the figures here are invented.
+ */
+describe("parseBankPdf, a statement with a D/C column and trimmed amounts", () => {
+  interface FRow {
+    date: string;
+    value: string;
+    narration: string[];
+    type: "D" | "C";
+    amount: string;
+    balance: string;
+  }
+  const X = { date: 41, value: 95, narration: 210, type: 323, cheque: 357, out: 400, inn: 453, bal: 510 };
+
+  function build(rows: FRow[], withTotals = true): Promise<Uint8Array> {
+    const doc = new PDFDocument({ size: "A4", margin: 0 });
+    const chunks: Buffer[] = [];
+    doc.on("data", (c: Buffer) => chunks.push(c));
+    const done = new Promise<Uint8Array>((resolve) => doc.on("end", () => resolve(new Uint8Array(Buffer.concat(chunks)))));
+    doc.fontSize(8);
+    doc.text("Account Number : 00000000000000", 43, 40, { lineBreak: false });
+    doc.text("Effective Available Balance : 1", 43, 52, { lineBreak: false });
+    // Stacked header: captions on two lines, the column names on the line between.
+    doc.text("Tran", X.type, 80, { lineBreak: false });
+    doc.text("Cheque", X.cheque, 80, { lineBreak: false });
+    doc.text("Date", 54, 90, { lineBreak: false });
+    doc.text("Value Date", X.value, 90, { lineBreak: false });
+    doc.text("Particulars", X.narration, 90, { lineBreak: false });
+    doc.text("Withdrawals", X.out, 90, { lineBreak: false });
+    doc.text("Deposits", X.inn, 90, { lineBreak: false });
+    doc.text("Balance", X.bal, 90, { lineBreak: false });
+    doc.text("Type", X.type, 100, { lineBreak: false });
+    doc.text("Details", X.cheque + 1, 100, { lineBreak: false });
+    let y = 120;
+    for (const r of rows) {
+      doc.text(r.date, X.date, y, { lineBreak: false });
+      doc.text(r.value, X.value + 5, y, { lineBreak: false });
+      doc.text(r.narration[0], X.narration + 40, y, { lineBreak: false });
+      doc.text(r.type, X.type + 11, y, { lineBreak: false });
+      // Right-aligned amounts under their headers.
+      if (r.type === "D") doc.text(r.amount, X.out - 10, y, { lineBreak: false, width: 54, align: "right" });
+      else doc.text(r.amount, X.inn - 15, y, { lineBreak: false, width: 54, align: "right" });
+      doc.text(r.balance, X.bal - 10, y, { lineBreak: false, width: 54, align: "right" });
+      y += 10;
+      doc.text("01:07:55 PM", X.value, y, { lineBreak: false });
+      // Wrapped narration starts well LEFT of the "Particulars" header.
+      for (const extra of r.narration.slice(1)) {
+        doc.text(extra, 145, y, { lineBreak: false });
+        y += 10;
+      }
+      y += 8;
+    }
+    if (withTotals) {
+      doc.text("GRAND TOTAL", 261, y, { lineBreak: false });
+      doc.text("999.00", X.out, y, { lineBreak: false });
+      doc.text("999.00", X.inn, y, { lineBreak: false });
+    }
+    doc.end();
+    return done;
+  }
+
+  const ROWS: FRow[] = [
+    { date: "01-APR-2026", value: "01-APR-26", narration: ["CHRG/IMPS/2360/30-03-2026"], type: "D", amount: "5.9", balance: "1000.10" },
+    { date: "02-APR-2026", value: "02-APR-26", narration: ["NFT/RAZORPAY", "PAYMEN/AXISCN1299/AXIS BANK"], type: "C", amount: "9764", balance: "10764.10" },
+    { date: "04-APR-2026", value: "05-APR-26", narration: ["FT", "IMPS/IFI/6094/GOOGLEINDIADIGITALSE", "RVICE"], type: "C", amount: "25310", balance: "36074.10" },
+    { date: "07-APR-2026", value: "07-APR-26", narration: ["TO ECM/6097/WWW FACEBOOK COM"], type: "D", amount: "30000", balance: "6074.10" },
+    { date: "08-APR-2026", value: "08-APR-26", narration: ["NFT/FBBT2609 PRIYA N"], type: "D", amount: "5000.5", balance: "1073.60" },
+  ];
+
+  it("reads every line, in the right direction, with its amount and wrapped narration", async () => {
+    const r = await parseBankPdf(await build(ROWS), "");
+    expect(r.error).toBeNull();
+    expect(r.lines).toHaveLength(5);
+    expect(r.lines.map((l) => [l.occurredOn, l.direction, l.amountPaise])).toEqual([
+      ["2026-04-01", "out", 590],
+      ["2026-04-02", "in", 976400],
+      ["2026-04-04", "in", 2531000],
+      ["2026-04-07", "out", 3000000],
+      ["2026-04-08", "out", 500050],
+    ]);
+    // The wrapped lines are part of the narration, the D/C marker and the time of day are not.
+    expect(r.lines[1].particulars).toBe("NFT/RAZORPAY PAYMEN/AXISCN1299/AXIS BANK");
+    expect(r.lines[2].particulars).toContain("GOOGLEINDIADIGITALSE");
+    expect(r.lines.every((l) => !/\bPM\b|\bAM\b/.test(l.particulars) && !/^[DC]\b/.test(l.particulars))).toBe(true);
+  });
+
+  it("keeps the statement's grand total row out of the last narration", async () => {
+    const r = await parseBankPdf(await build(ROWS, true), "");
+    expect(r.lines[r.lines.length - 1].particulars).toBe("NFT/FBBT2609 PRIYA N");
+  });
+
+  it("still refuses when a line does not follow the running balance", async () => {
+    const bad = ROWS.map((row, i) => (i === 3 ? { ...row, balance: "7000.00" } : row));
+    const r = await parseBankPdf(await build(bad), "");
+    expect(r.lines).toHaveLength(0);
+    expect(r.error).toMatch(/running balance/);
+  });
+});

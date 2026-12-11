@@ -51,12 +51,18 @@ interface RawTxn {
   out: string;
   inn: string;
   balance: string;
+  /** "D" or "C" when the statement has a marker column; empty otherwise. */
+  mark: string;
   page: number;
 }
 
-const FOOTER = /^(page\s+\d|page no|statement summary|generated on|this is a computer|registered office|hdfc bank limited|end of statement|opening balance|closing balance\s*:|dr count|cr count|\*+\s*end)/i;
-const DATE_TEXT = /^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$|^\d{1,2}[ -][A-Za-z]{3}[ -,]*\d{2,4}$/;
-const AMOUNT_TEXT = /^[\d,]+\.\d{2}$/;
+const FOOTER = /^(grand total|abbreviations|disclaimer|page\s+\d|page no|statement summary|generated on|this is a computer|registered office|hdfc bank limited|end of statement|opening balance|closing balance\s*:|dr count|cr count|\*+\s*end)/i;
+const DATE_TEXT = /^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$|^\d{1,2}[ -][A-Za-z]{3}[ ,-]*\d{2,4}$/;
+// Some banks print "5.9" and "9764" for 5.90 and 9,764.00, so the decimals are optional. Only ever
+// applied to words inside the amount columns, and the running balance double-checks every line.
+const AMOUNT_TEXT = /^[\d,]+(\.\d{1,2})?$/;
+// A separate Debit/Credit marker column ("D" / "C"), where the bank has one.
+const TYPE_MARK = /^(D|C|DR|CR)$/i;
 
 function groupRows(words: Word[]): Word[][] {
   const sorted = [...words].sort((a, b) => b.y - a.y || a.x - b.x);
@@ -73,6 +79,8 @@ interface Layout {
   narrationX: number;
   refX: number | null;
   valueX: number | null;
+  /** Where the narration text may end: before the type, cheque or value columns that sit to its right. */
+  narrationEnd: number;
   out: number;
   inn: number;
   balance: number;
@@ -93,20 +101,34 @@ function findHeader(rows: Word[][]): { index: number; layout: Layout } | null {
     const inn = find(/^(deposit|credit)/i);
     const balance = find(/^(closing|balance)/i);
     if (!date || !narration || !out || !inn || !balance) continue;
-    const ref = find(/^(chq|ref|cheque)/i);
-    const value = find(/^value$/i);
+    // Banks that stack their header put some captions on the line above ("Tran" / "Cheque" over "Type" / "Details").
+    const above = rows[i - 1] ?? [];
+    const ref = find(/^(chq|ref|cheque)/i) ?? above.find((w) => /^(chq|ref|cheque)/i.test(w.text));
+    const tranType = above.find((w) => /^tran/i.test(w.text) && w.x > narration.x);
+    const value = find(/^value(\s+(date|dt\.?))?$/i);
+
+    // Some statements put the value date BEFORE the narration, and let the
+    // narration run left under it on wrapped lines. Then the narration starts
+    // where the value date ends, not at its own header.
+    const valueBefore = value !== undefined && value.x < narration.x;
+    const narrationX = valueBefore ? Math.min(narration.x, value.right + 2) : narration.x;
+    const rightOfNarration = [ref?.x, tranType?.x, value && !valueBefore ? value.x : undefined].filter(
+      (x): x is number => typeof x === "number" && x > narration.x,
+    );
+    const amountsFromX = out.x - (inn.center - out.center) / 2;
     return {
       index: i,
       layout: {
-        narrationX: narration.x,
-        refX: ref?.x ?? null,
-        valueX: value?.x ?? null,
+        narrationX,
+        refX: ref && ref.x > narration.x ? ref.x : null,
+        valueX: value && !valueBefore ? value.x : null,
+        narrationEnd: Math.min(amountsFromX, ...rightOfNarration) - 2,
         out: out.center,
         inn: inn.center,
         balance: balance.center,
         outInSplit: (out.center + inn.center) / 2,
         inBalanceSplit: (inn.center + balance.center) / 2,
-        amountsFrom: out.x - (inn.center - out.center) / 2,
+        amountsFrom: amountsFromX,
       },
     };
   }
@@ -194,13 +216,17 @@ export async function parseBankPdf(data: Uint8Array, password: string): Promise<
       let out = "";
       let inn = "";
       let balance = "";
+      let mark = "";
       for (const w of row) {
         if (w === dateWord) continue;
         if (AMOUNT_TEXT.test(w.text) && w.center >= layout.amountsFrom) {
           if (w.center < layout.outInSplit) out = w.text;
           else if (w.center < layout.inBalanceSplit) inn = w.text;
           else balance = w.text;
-        } else if (w.x >= layout.narrationX - 2 && w.x < (layout.refX ?? layout.valueX ?? layout.amountsFrom) - 2) {
+        } else if (TYPE_MARK.test(w.text) && w.x >= layout.narrationEnd - 60 && w.right <= layout.amountsFrom && layout.narrationEnd < layout.amountsFrom) {
+          // The Debit/Credit marker column, which is not narration.
+          mark = w.text.toUpperCase();
+        } else if (w.x >= layout.narrationX - 2 && w.x < layout.narrationEnd) {
           narrationWords.push(w.text);
         } else if (layout.refX !== null && w.x >= layout.refX - 2 && w.x < (layout.valueX ?? layout.amountsFrom) - 2) {
           ref += (ref ? " " : "") + w.text;
@@ -216,6 +242,7 @@ export async function parseBankPdf(data: Uint8Array, password: string): Promise<
           out,
           inn,
           balance,
+          mark,
           page: pageNo,
         };
         raw.push(open);
@@ -236,6 +263,7 @@ export async function parseBankPdf(data: Uint8Array, password: string): Promise<
         open.out = out;
         open.inn = inn;
       }
+      if (!open.mark && mark) open.mark = mark;
       if (ref && !open.ref) open.ref = ref;
       lastY = row[0].y;
     }
@@ -273,6 +301,12 @@ export async function parseBankPdf(data: Uint8Array, password: string): Promise<
     if (!particulars) return void skipped.push({ row: rowNo, reason: "no narration" });
     if ((outP && inP) || (!outP && !inP)) {
       return void skipped.push({ row: rowNo, reason: "couldn't tell if it was a credit or a debit" });
+    }
+    // Where the bank marks each line D or C, the marker and the column must agree; a line where they
+    // don't is a line read wrongly, and is refused rather than guessed.
+    const markedIn = t.mark ? t.mark.startsWith("C") : null;
+    if (markedIn !== null && markedIn !== Boolean(inP)) {
+      return void skipped.push({ row: rowNo, reason: "the amount's column and its debit/credit marker disagree" });
     }
     const direction = inP ? ("in" as const) : ("out" as const);
     const amountPaise = Math.abs((inP ?? outP) as number);
