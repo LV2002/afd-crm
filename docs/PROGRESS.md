@@ -9332,3 +9332,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Database table: sort by column (2026-12-10)
 - Database → Contacts: click Name, Phone, Class, City or Lead? to sort (click again to reverse; empty values last). Done in the query, so it sorts the whole database, not just the page on screen; the choice survives paging, search and the list filter (`?sort=&dir=`).
 - Not sortable: **Lists** (a person can be on several; use the list filter). **Lead?** sorts on moved/merged only; "already a lead" by phone match is computed per page.
+
+## Template value-count check (2026-12-17)
+- New broadcasts (both A/B versions) and automation "send template" steps are checked against the template's own body variables before saving, with a plain message instead of Meta's 132000 on every send. Templates with header/button variables are named as unsendable. Fails open if Meta can't be read. `lib/whatsapp/template-values.ts`, `check-template.ts`.
+- Not done: existing broadcasts/automations aren't re-checked; no re-check at send time.

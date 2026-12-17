@@ -10,6 +10,7 @@ import { MetaGraphApiError } from "@/lib/integrations/meta/graph-client";
 import { uploadMedia } from "@/lib/integrations/whatsapp/client";
 import { normalizePhone } from "@/lib/identity/normalize-phone";
 import { alreadyReceived, describeWhen, repeatWindowDays } from "@/lib/whatsapp/repeat-guard";
+import { templateValueProblem } from "@/lib/whatsapp/check-template";
 import { resolveAudience, type AudienceEntity, type AudienceSpec } from "@/lib/whatsapp/audience";
 import { mediaKindFor, validateWhatsAppMedia } from "@/lib/whatsapp/media";
 import { resolveMergeValues, type MergeValues } from "@/lib/whatsapp/merge-values";
@@ -256,6 +257,16 @@ export async function createBroadcast(
   const parsedSources = readParamSources(formData, spec.entity);
   if ("error" in parsedSources) return parsedSources;
   const sources = parsedSources.sources;
+
+  // Both versions share the one set of values, so each template must take exactly that many.
+  // Checked now, with a sentence, rather than as Meta's error on every message later.
+  // (The old single-value field counts as one value.)
+  const given = sources.length > 0 ? sources.length : typeof bodyParam === "string" && bodyParam.trim() ? 1 : 0;
+  const mismatch = await templateValueProblem([
+    { name: templateName.trim(), language: typeof templateLanguage === "string" ? templateLanguage.trim() : null, given, label: templateNameB ? "Version A" : "This template" },
+    ...(templateNameB ? [{ name: templateNameB, language: templateLanguageB || null, given, label: "Version B" }] : []),
+  ]);
+  if (mismatch) return { error: mismatch };
 
   // Now, or later. A scheduled broadcast is written with its audience
   // already frozen and simply waits — see the sweep, which promotes it
