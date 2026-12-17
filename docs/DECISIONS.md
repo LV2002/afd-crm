@@ -5040,3 +5040,11 @@ Vercel runs migrations on every build, previews included, against the one databa
 - **A separate D/C column.** Used as a cross-check: where the marker and the amount's column disagree the line is refused rather than guessed.
 - The statement's **GRAND TOTAL** row is no longer glued onto the last transaction.
 Checked on the real 32-page file (not committed): 834 lines, none skipped, the running balance walks end to end, the last balance equals the "Effective Available Balance" on page 1, and total withdrawals and deposits equal the statement's own GRAND TOTAL to the paisa. The regression tests use an invented statement drawn in the same layout.
+
+2026-12-17 · [whatsapp] Error 132000 "Number of parameters does not match the expected number of params". Meta rejects a template send whose values differ in number from the template's. Nothing checked this before sending, so the first sign was Meta's error on every message. Decisions:
+- **Checked when a broadcast is composed, and when an automation's "send a template" step is saved** (`lib/whatsapp/check-template.ts`, pure logic in `template-values.ts`): the template is read from Meta and its body variables (highest `{{n}}`) are compared with the values set. A mismatch is refused with a sentence naming the template and both numbers.
+- **A/B broadcasts:** both versions share one set of values, so each is checked against them. Version B needing a different number from A was an easy way to fail half the audience.
+- **A template with a variable in its text header or in a button's web address is named as unsendable**: the CRM only sends values for the body, so Meta would reject every message.
+- **Fails open.** If WhatsApp isn't connected, the list can't be read, or the template isn't in it, nothing is refused; Meta still decides at send time. A check that blocks sending because Meta was slow would be worse than the error.
+- Existing broadcasts and automations are not re-checked; only new and edited ones. An existing automation with the wrong number of values must be edited (or re-saved) to be told.
+- Not done: nothing re-checks at send time (a template edited on Meta's side after composing still fails at send, now with the plain explanation already in `delivery-errors.ts`).

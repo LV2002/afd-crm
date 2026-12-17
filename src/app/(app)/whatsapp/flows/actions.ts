@@ -27,6 +27,8 @@ import { normalizePhone } from "@/lib/identity/normalize-phone";
 import { getIntegrationCredentials } from "@/lib/integrations/credentials";
 import { MetaGraphApiError } from "@/lib/integrations/meta/graph-client";
 import { sendMediaByLink, sendReplyButtons, sendTemplateMessage, sendTextMessage } from "@/lib/integrations/whatsapp/client";
+import { templateValueProblem } from "@/lib/whatsapp/check-template";
+import { parseParamSources } from "@/lib/whatsapp/personalise";
 import { planFlowTest, sampleParams } from "@/lib/whatsapp/flow-test";
 import { STARTER_FLOWS } from "@/lib/whatsapp/starter-flows";
 import { advanceRuns, enrolNewListMembers, startFlowForContacts, startFlows } from "@/lib/whatsapp/flow-runner";
@@ -182,6 +184,22 @@ export async function saveFlow(_prev: FlowFormState, formData: FormData): Promis
  * redirect every branch pointing at the renumbered steps. Appending
  * cannot do that.
  */
+/**
+ * A "send a template" step must carry as many values as its template takes.
+ * Returns what is wrong, or null (also null when the check can't be made).
+ */
+async function stepTemplateProblem(kind: string, config: Record<string, unknown>): Promise<string | null> {
+  if (kind !== "send_template" || typeof config.templateName !== "string" || !config.templateName) return null;
+  return templateValueProblem([
+    {
+      name: config.templateName,
+      language: typeof config.templateLanguage === "string" ? config.templateLanguage : null,
+      given: parseParamSources(config.params).length,
+      label: "This step's template",
+    },
+  ]);
+}
+
 export async function addStep(_prev: FlowFormState, formData: FormData): Promise<FlowFormState> {
   const user = await requireCampaigner();
   if (!user) return { error: "You don't have permission to do that." };
@@ -198,11 +216,15 @@ export async function addStep(_prev: FlowFormState, formData: FormData): Promise
     .orderBy(sql`position desc`)
     .limit(1);
 
+  const config = readJson(formData.get("config"));
+  const problem = await stepTemplateProblem(kind, config);
+  if (problem) return { error: problem };
+
   await db.insert(whatsappFlowSteps).values({
     flowId,
     position: (last?.position ?? 0) + 1,
     kind,
-    config: readJson(formData.get("config")),
+    config,
   });
 
   revalidatePath(`/whatsapp/flows/${flowId}`);
@@ -217,9 +239,14 @@ export async function updateStep(_prev: FlowFormState, formData: FormData): Prom
   const flowId = String(formData.get("flowId") ?? "").trim();
   if (!stepId || !flowId) return { error: "Which step?" };
 
+  const config = readJson(formData.get("config"));
+  const [existing] = await db.select({ kind: whatsappFlowSteps.kind }).from(whatsappFlowSteps).where(eq(whatsappFlowSteps.id, stepId));
+  const problem = existing ? await stepTemplateProblem(existing.kind, config) : null;
+  if (problem) return { error: problem };
+
   await db
     .update(whatsappFlowSteps)
-    .set({ config: readJson(formData.get("config")), updatedAt: new Date() })
+    .set({ config, updatedAt: new Date() })
     .where(eq(whatsappFlowSteps.id, stepId));
 
   revalidatePath(`/whatsapp/flows/${flowId}`);
