@@ -13,6 +13,8 @@ export interface Punch {
 
 const IST_OFFSET = "+05:30";
 
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
 /** "2026-11-03 09:41:05", "03/11/2026 9:41", "03-11-26 09:41:05 PM", or anything with its own offset. */
 export function parsePunchTime(raw: string): Date | null {
   const text = raw.trim();
@@ -25,7 +27,14 @@ export function parsePunchTime(raw: string): Date | null {
 
   let y: number, mo: number, d: number, rest: string;
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T]+(.*))?$/.exec(text);
-  if (m) {
+  // "02 Dec 2026 10:09:58", "02-Dec-26 9:41 AM": what the eSSL software itself displays.
+  const named = /^(\d{1,2})[-/ .]+([A-Za-z]{3,9})[-/ .,]+(\d{2,4})(?:[ T,]+(.*))?$/.exec(text);
+  const namedMonth = named ? MONTHS[named[2].slice(0, 3).toLowerCase()] : undefined;
+  if (named && namedMonth) {
+    d = Number(named[1]); mo = namedMonth; y = Number(named[3]);
+    if (y < 100) y += 2000;
+    rest = named[4] ?? "";
+  } else if (m) {
     y = Number(m[1]); mo = Number(m[2]); d = Number(m[3]); rest = m[4] ?? "";
   } else {
     // Indian dates are day first.
@@ -73,6 +82,7 @@ export function parsePunchCsv(text: string): CsvPunches {
   const rows = parsed.data;
   let headerAt = -1;
   let code = -1, dt = -1, date = -1, time = -1;
+  let loneDate = false;
   for (let i = 0; i < Math.min(rows.length, 15) && headerAt < 0; i++) {
     const cells = rows[i].map((c) => c.trim());
     const c = cells.findIndex((x) => CODE_HEADER.test(x));
@@ -80,9 +90,13 @@ export function parsePunchCsv(text: string): CsvPunches {
     const d = cells.findIndex((x) => DATE_HEADER.test(x));
     const t = cells.findIndex((x) => TIME_HEADER.test(x));
     // Separate date and time columns win: "Log Time" alone would also look like a combined one.
-    const combined = d >= 0 && t >= 0 ? -1 : cells.findIndex((x) => DATETIME_HEADER.test(x));
+    let combined = d >= 0 && t >= 0 ? -1 : cells.findIndex((x) => DATETIME_HEADER.test(x));
+    // The eSSL software's own "Log Date" holds the date AND the time ("02 Dec 2026 10:09:58"). A lone date
+    // column is accepted as the combined one, and refused below if no row turns out to carry a time.
+    const lone = combined < 0 && d >= 0 && t < 0;
+    if (lone) combined = d;
     if (combined >= 0 || (d >= 0 && t >= 0)) {
-      headerAt = i; code = c; dt = combined; date = d; time = t;
+      headerAt = i; code = c; dt = combined; date = d; time = t; loneDate = lone;
     }
   }
   if (headerAt < 0) {
@@ -94,14 +108,24 @@ export function parsePunchCsv(text: string): CsvPunches {
   for (const row of rows.slice(headerAt + 1)) {
     const codeText = (row[code] ?? "").trim();
     const when = dt >= 0 ? (row[dt] ?? "") : `${(row[date] ?? "").trim()} ${(row[time] ?? "").trim()}`;
-    const at = parsePunchTime(when);
+    // A lone date column only counts where the value really has a time in it; a bare date is not a punch.
+    const at = loneDate && !/\d:\d/.test(when) ? null : parsePunchTime(when);
     if (!codeText || !at) {
       skipped += 1;
       continue;
     }
     punches.push({ code: codeText, at });
   }
-  return { punches, skipped, error: punches.length === 0 ? "No punches were found in that file." : null };
+  return {
+    punches,
+    skipped,
+    error:
+      punches.length === 0
+        ? loneDate
+          ? "No punches were found: the date column has no times in it. Export the raw punch log, with the time of each punch."
+          : "No punches were found in that file."
+        : null,
+  };
 }
 
 /** The body a device pushes to its server: one line per punch, tab separated, the code first and the time second. */

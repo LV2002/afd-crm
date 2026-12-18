@@ -23,6 +23,39 @@ describe("punch times", () => {
   });
 });
 
+describe("what the eSSL software itself displays", () => {
+  it("reads a month-name date with a time, in 24- or 12-hour form", () => {
+    expect(parsePunchTime("02 Dec 2026 10:09:58")?.toISOString()).toBe("2026-12-02T04:39:58.000Z");
+    expect(parsePunchTime("02-Dec-2026 09:46:02")?.toISOString()).toBe("2026-12-02T04:16:02.000Z");
+    expect(parsePunchTime("2-Dec-26 5:30 PM")?.toISOString()).toBe("2026-12-02T12:00:00.000Z");
+    expect(parsePunchTime("01 December 2026 19:36:15")?.toISOString()).toBe("2026-12-01T14:06:15.000Z");
+  });
+  it("refuses a month name that is not one, and a day that does not exist", () => {
+    expect(parsePunchTime("02 Foo 2026 10:00")).toBeNull();
+    expect(parsePunchTime("31 Feb 2026 10:00")).toBeNull();
+  });
+  it("reads the Device Logs columns: Emp Code and a single Log Date that carries the time", () => {
+    const r = parsePunchCsv(
+      "Log Date,Device,Direction,WorkCode,Emp Code,Emp Name\n02 Dec 2026 10:09:58,TD,,0,10003,Simi Manoj\n02 Dec 2026 09:46:02,TD,,0,10019,Megha suresh\n",
+    );
+    expect(r.error).toBeNull();
+    expect(r.punches.map((p) => [p.code, p.at.toISOString()])).toEqual([
+      ["10003", "2026-12-02T04:39:58.000Z"],
+      ["10019", "2026-12-02T04:16:02.000Z"],
+    ]);
+  });
+  it("does not mistake a lone date column with no times for punches", () => {
+    const r = parsePunchCsv("Emp Code,Date\n10003,02 Dec 2026\n10019,02 Dec 2026\n");
+    expect(r.punches).toEqual([]);
+    expect(r.error).toMatch(/no times/);
+  });
+  it("still prefers separate date and time columns when both exist", () => {
+    const r = parsePunchCsv("Emp Code,Log Date,Log Time\n10003,02 Dec 2026,10:09:58\n");
+    expect(r.error).toBeNull();
+    expect(r.punches[0].at.toISOString()).toBe("2026-12-02T04:39:58.000Z");
+  });
+});
+
 describe("reading an export", () => {
   it("reads a combined date-and-time column", () => {
     const r = parsePunchCsv("Employee Code,Employee Name,PunchDateTime\n10085,Anand,03/11/2026 09:41:00\n10088,Athira,03/11/2026 09:50:00\n");
