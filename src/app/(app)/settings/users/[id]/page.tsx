@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 
 import { AssignedCenters, type CenterRow } from "./assigned-centers";
 import { EditUserForm } from "./edit-user-form";
+import { ChangeEmailForm } from "./change-email-form";
 import { ResetPasswordForm } from "./reset-password-form";
 import { UserActiveToggle } from "./active-toggle";
 
@@ -65,6 +66,10 @@ export default async function EditUserPage({ params }: { params: Promise<{ id: s
 
       {/* Only rendered for somebody who actually holds the permission —
           the action checks it again, which is the part that matters. */}
+      {can(actor, "user.reset_password") && (
+        <ChangeEmailForm userId={profile.id} fullName={profile.full_name} email={profile.email} />
+      )}
+
       {can(actor, "user.reset_password") && (
         <ResetPasswordForm userId={profile.id} fullName={profile.full_name} />
       )}
