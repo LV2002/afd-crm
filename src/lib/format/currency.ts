@@ -19,3 +19,15 @@ export function parseRupeesToPaise(value: FormDataEntryValue | null): number | n
   if (!Number.isFinite(rupees) || rupees < 0) return null;
   return Math.round(rupees * 100);
 }
+
+/** ₹1.2L / ₹3.4Cr / ₹45K for chart axes and tight spaces. Exact figures use formatINR(). */
+export function formatINRCompact(paise: number): string {
+  const rupees = paise / 100;
+  const abs = Math.abs(rupees);
+  const sign = rupees < 0 ? "-" : "";
+  const trim = (n: number) => String(Number(n.toFixed(1)));
+  if (abs >= 10_000_000) return `${sign}₹${trim(abs / 10_000_000)}Cr`;
+  if (abs >= 100_000) return `${sign}₹${trim(abs / 100_000)}L`;
+  if (abs >= 1_000) return `${sign}₹${trim(abs / 1_000)}K`;
+  return `${sign}₹${Math.round(abs)}`;
+}
