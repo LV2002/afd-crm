@@ -203,3 +203,31 @@ export async function getFilterOptions(scope: InsightsScope): Promise<FilterOpti
     methods: values("method"),
   };
 }
+
+export interface Reach {
+  count: number;
+  /** `YYYY-MM-DD` of the earliest and latest entry the filters match, over all time. */
+  first: string | null;
+  last: string | null;
+}
+
+/**
+ * How many entries the filters match if the dates are ignored, and over what
+ * span. Used to explain an empty page: "nothing between these dates, but this
+ * category has 14 entries from March to October" is an answer, where "nothing
+ * matches" is not.
+ */
+export async function getReach(filter: InsightsFilter, scope: InsightsScope): Promise<Reach> {
+  const everything = { from: "2000-01-01", to: "2100-12-31" };
+  const rows = await db.execute<Row>(sql`
+    select count(*) as n, min(t.occurred_on)::text as first, max(t.occurred_on)::text as last
+    from finance_transactions t
+    join finance_accounts a on a.id = t.account_id
+    left join payments p on p.id = t.payment_id
+    where ${where(filter, scope, everything)}
+      and t.reverses_transaction_id is null
+      and not exists (select 1 from finance_transactions r where r.reverses_transaction_id = t.id)
+  `);
+  const r = [...rows][0];
+  return { count: Number(r?.n ?? 0), first: (r?.first as string | null) ?? null, last: (r?.last as string | null) ?? null };
+}
