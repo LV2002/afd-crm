@@ -8,6 +8,7 @@ import { writeAuditLog } from "@/lib/audit/log";
 import { can, getCurrentUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { changeLoginEmail } from "@/lib/users/change-email";
 
 export interface UserFormState {
   error?: string;
@@ -262,4 +263,92 @@ export async function resetUserPassword(
   return {
     success: `Password changed for ${target.full_name}. Tell them the new one — they will need it at the next sign-in.`,
   };
+}
+
+/**
+ * Changes the address somebody signs in with.
+ *
+ * ## Why it takes `user.reset_password`, not `users.manage`
+ *
+ * Whoever controls a login email controls the account: they can use
+ * "forgot password" to get in. That is the same authority as setting
+ * somebody's password, so it is held by the same permission (granted to
+ * `admin` alone) and not by `users.manage`, which centre heads hold for their
+ * own centres. It remains an ordinary editable grant.
+ *
+ * ## The service-role exception
+ *
+ * Same narrow exception as `createUser` and `resetUserPassword`: Supabase has
+ * no "change another user's email" call under RLS-scoped auth. The permission
+ * check runs on the caller's own session first, service-role is used only to
+ * set the Auth address, and the profile row and audit entry go through the
+ * RLS-bound client. `email_confirm` is set so the new address is live at once;
+ * the admin is the confirmation. If the profile cannot be updated (RLS
+ * returns zero rows without an error) the Auth change is undone.
+ *
+ * Nothing is emailed by the CRM. Existing sessions keep working until they
+ * expire; the old address stops signing in immediately.
+ */
+export async function changeUserEmail(
+  userId: string,
+  _prevState: UserFormState,
+  formData: FormData,
+): Promise<UserFormState> {
+  const actor = await getCurrentUser();
+  if (!actor || !can(actor, "user.reset_password")) {
+    return { error: "Only an administrator can change a login email." };
+  }
+
+  const supabase = await createClient();
+  const { data: target } = await supabase
+    .from("profiles")
+    .select("id, full_name, email")
+    .eq("id", userId)
+    .maybeSingle<{ id: string; full_name: string; email: string }>();
+  if (!target) return { error: "That account no longer exists." };
+
+  const admin = createServiceRoleClient();
+  const result = await changeLoginEmail(
+    {
+      updateAuth: async (id, email) => {
+        const { error } = await admin.auth.admin.updateUserById(id, { email, email_confirm: true });
+        if (!error) return { error: null };
+        const taken = error.code === "email_exists" || /already (been )?registered|already exists/i.test(error.message);
+        return { error: error.message, taken };
+      },
+      updateProfile: async (id, email) => {
+        // `.select()` so a row filtered out by RLS shows up as zero rows rather than as success.
+        const { data, error } = await supabase.from("profiles").update({ email }).eq("id", id).select("id");
+        return { error: error?.message ?? null, rows: data?.length ?? 0 };
+      },
+    },
+    { userId, currentEmail: target.email, newEmail: String(formData.get("email") ?? "") },
+  );
+
+  if (!result.ok) {
+    if (result.inconsistent) {
+      await writeAuditLog(supabase, {
+        actorId: actor.id,
+        action: "user.change_email_failed",
+        entityType: "profiles",
+        entityId: userId,
+        before: { email: target.email },
+        after: { problem: result.error },
+      });
+    }
+    return { error: result.error };
+  }
+
+  await writeAuditLog(supabase, {
+    actorId: actor.id,
+    action: "user.change_email",
+    entityType: "profiles",
+    entityId: userId,
+    before: { email: target.email },
+    after: { email: result.email, changedBy: actor.email },
+  });
+
+  revalidatePath("/settings/users");
+  revalidatePath(`/settings/users/${userId}`);
+  return { success: `Their login email is now ${result.email}. The old address no longer works.` };
 }
