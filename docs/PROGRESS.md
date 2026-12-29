@@ -9340,3 +9340,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Finance Insights (2026-12-29)
 - Finance → Insights: filter by date range/presets, basis, centre, account, kind, category, course, entry source, payment method, words and amount; see income and expense split by many dimensions, change against the previous period/year, movers, concentration, timing, top payers and entries, runway, and a "Worth checking" panel (possible double-recorded fees, unusually large entries, bank entries not yet confirmed). `lib/finance/insights-*.ts`, `finance/insights/`. Tests: pure math, real-database reads, and the real page rendered.
 - Not done: export of a view, saved views, budgets/targets, forecasting.
+
+## Category ledger (2026-12-31)
+- Finance → Category ledger: switch between income and expense categories and see all their entries with a running total, monthly subtotals and reverse/correct actions. `lib/finance/category-ledger.ts`, `finance/categories/page.tsx`. Tests: statement arithmetic, the category list against the database, the real page rendered.
+- Not built: export; per-account/amount filters inside it (use Insights).

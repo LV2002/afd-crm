@@ -16,7 +16,7 @@ loadEnv({ path: ".env" });
 loadEnv({ path: ".env.local", override: true });
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set.");
 
-const user = { id: "u1", email: "t@example.com", fullName: "T", avatarUrl: null, roleId: "r", roleCode: "admin", roleName: "Admin", centerIds: [] as string[], permissions: { "finance.read": "all" } };
+const user = { id: "u1", email: "t@example.com", fullName: "T", avatarUrl: null, roleId: "r", roleCode: "admin", roleName: "Admin", centerIds: [] as string[], permissions: { "finance.read": "all" } as Record<string, string> };
 let signedIn: typeof user | null = user;
 
 vi.mock("@/lib/auth/session", async (orig) => ({ ...(await orig<typeof import("@/lib/auth/session")>()), getCurrentUser: async () => signedIn }));

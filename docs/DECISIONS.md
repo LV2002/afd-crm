@@ -5059,3 +5059,10 @@ Checked on the real 32-page file (not committed): 834 lines, none skipped, the r
 - Runs on the direct connection with the centre limit applied in the query (like Reconciliation); capped at 200,000 entries with a visible warning.
 - **Not built:** CSV/Excel export of a view (an export needs its own permission and audit row, #5), saved views, budgets/targets, forecasts, and expense "payee" grouping (descriptions are free text from the bank).
 - Tests render the real page against real data (a small `oxc.jsx` setting in `vitest.config.mts` lets tests render components; the build is unaffected).
+
+2026-12-31 · [finance] Category ledger (Finance → Category ledger). Leon: "a section like the bank ledger where I can switch between each category and see all the transactions."
+- **Modelled on the Account ledger:** a list of categories to switch between, and for the chosen one every entry filed under it, **oldest first with a running total**, a summary (total, entries, average, largest, first/last date), month-by-month subtotals, and the same reverse/correct and refund buttons on each row. "Newest first" is a toggle.
+- **The list shows categories that have money in the chosen dates**, income and expense kept apart (the same name can be on both sides: "Rent" paid and "Rent" received are different statements). It opens on **All time**, with presets and a date range, so a category is not "empty" because of a date default (the lesson from the Insights date confusion).
+- **Same arithmetic as the reports:** totals are signed sums (a mistake and its reversal cancel, the struck-through pair stays visible and nets to zero); counts, average and largest use live entries only; transfers are never listed; limited to the centres the person may see and the Finance centre switcher.
+- Entries are read through the person's own session (RLS) like the Account ledger; the category list is a grouped query with the same centre limit. `getLedgerEntries` gained a `category` filter.
+- Not built: filtering a category by account or amount here (Insights has those filters; a category's row in Insights links across), and export.
