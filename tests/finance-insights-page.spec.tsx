@@ -75,6 +75,10 @@ async function render(params: Record<string, string | string[]> = {}) {
   const element = await InsightsPage({ searchParams: Promise.resolve({ from: "2026-11-01", to: "2026-11-30", center: [kochi, kannur], ...params }) });
   return renderToStaticMarkup(element);
 }
+const raw = async (params: Record<string, string | string[]> = {}) => {
+  const element = await InsightsPage({ searchParams: Promise.resolve({ from: "2026-11-01", to: "2026-11-30", center: [kochi, kannur], ...params }) });
+  return renderToStaticMarkup(element);
+};
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&amp;|&#x27;|&quot;/g, "'").replace(/\s+/g, " ");
 
 describe("the Insights page", () => {
@@ -122,5 +126,41 @@ describe("the Insights page", () => {
     signedIn = { ...user, permissions: {} };
     expect(text(await render())).not.toContain("Where the money came from");
     signedIn = user;
+  });
+
+  it("when a category has entries but not in these dates, says so and offers all time", async () => {
+    const t = text(await render({ category: "Rent", from: "2026-12-01", to: "2026-12-31" }));
+    expect(t).toContain("Nothing in the ledger matches these filters.");
+    expect(t).toMatch(/The dates are the problem, not the filters: 1 entry matches them, between 10 Nov 2026 and 10 Nov 2026, but none between 1 Dec 2026 and 31 Dec 2026/);
+    expect(t).toContain("Show all time");
+    const html = await raw({ category: "Rent", from: "2026-12-01", to: "2026-12-31" });
+    expect(html).toContain("preset=all");
+    expect(html).toContain("category=Rent");
+  });
+
+  it("when nothing matches over any dates, says to take a filter off", async () => {
+    const t = text(await render({ category: "No Such Category" }));
+    expect(t).toContain("Even across all dates, no entry matches the filters you have on");
+    expect(t).toContain("Clear the filters, keep the dates");
+  });
+
+  it("makes each row of a split a link to its own entries", async () => {
+    const html = await raw();
+    // Income by category -> that category only, jumping to the list of entries.
+    expect(html).toMatch(/href="[^"]*category=Course\+Fees[^"]*#entries"/);
+    // Expenses by category.
+    expect(html).toMatch(/href="[^"]*category=Rent[^"]*#entries"/);
+    expect(html).toContain('id="entries"');
+    // By account: opens that account's entries.
+    expect(text(await render({ inBy: "account" }))).toContain("InsightsPageTest Bank One");
+    expect(await raw({ inBy: "account" })).toMatch(/href="[^"]*account=[0-9a-f-]{36}[^"]*#entries"/);
+  });
+
+  it("clicking a category keeps the dates and the other filters, and replaces the category", async () => {
+    const html = await raw({ category: ["Rent", "Workshop"] });
+    // Every drill link names exactly one category.
+    for (const m of html.matchAll(/href="([^"]*#entries)"/g)) {
+      expect((m[1].match(/category=/g) ?? []).length).toBeLessThanOrEqual(1);
+    }
   });
 });

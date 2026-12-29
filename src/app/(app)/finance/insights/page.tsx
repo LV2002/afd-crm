@@ -6,6 +6,7 @@ import { can, getCurrentUser, scopeFor } from "@/lib/auth/session";
 import { getFinanceCenterId } from "@/lib/finance/center-filter";
 import { getAccountsWithBalances, getFinanceConfig } from "@/lib/finance/get-finance";
 import {
+  activeFilterCount,
   comparisonRange,
   daysInclusive,
   filterQuery,
@@ -36,7 +37,7 @@ import {
   type Dimension,
   type PatternRow,
 } from "@/lib/finance/insights-math";
-import { getFacts, getFilterOptions, type LedgerFact } from "@/lib/finance/insights-query";
+import { getFacts, getFilterOptions, getReach, type LedgerFact, type Reach } from "@/lib/finance/insights-query";
 import { formatINR } from "@/lib/format/currency";
 import { formatDateIST } from "@/lib/format/date";
 import { createClient } from "@/lib/supabase/server";
@@ -68,6 +69,17 @@ const OUT_DIMS: Array<{ id: Dimension; label: string }> = [
 ];
 
 const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
+/** The filter a click on a row of a split should apply, so a category (or account, or course) opens its own entries. */
+const DRILL: Partial<Record<Dimension, string>> = {
+  category: "category",
+  course: "course",
+  account: "account",
+  center: "center",
+  kind: "kind",
+  source: "source",
+  method: "method",
+  student: "q",
+};
 const pct = (x: number, digits = 0) => `${(x * 100).toFixed(digits)}%`;
 const one = (p: SearchParams, k: string) => {
   const v = p[k];
@@ -117,7 +129,7 @@ function Tabs({ dims, current, href }: { dims: Array<{ id: Dimension; label: str
   );
 }
 
-function BarRows({ rows, tone, hasCompare, good, limit = 12 }: { rows: BreakdownRow[]; tone: "in" | "out"; hasCompare: boolean; good: "up" | "down"; limit?: number }) {
+function BarRows({ rows, tone, hasCompare, good, limit = 12, drill }: { rows: BreakdownRow[]; tone: "in" | "out"; hasCompare: boolean; good: "up" | "down"; limit?: number; drill?: (row: BreakdownRow) => string | null }) {
   const shown = rows.filter((r) => r.amountPaise !== 0).slice(0, limit);
   const rest = rows.filter((r) => r.amountPaise !== 0).slice(limit);
   const max = Math.max(1, ...shown.map((r) => Math.abs(r.amountPaise)));
@@ -127,9 +139,15 @@ function BarRows({ rows, tone, hasCompare, good, limit = 12 }: { rows: Breakdown
       {shown.map((r) => (
         <div key={r.key} className="flex flex-col gap-0.5">
           <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span className="min-w-0 truncate" title={r.label}>
-              {r.label}
-            </span>
+            {drill?.(r) ? (
+              <Link href={drill(r)!} className="min-w-0 truncate underline-offset-2 hover:underline" title={`Show the entries for ${r.label}`}>
+                {r.label}
+              </Link>
+            ) : (
+              <span className="min-w-0 truncate" title={r.label}>
+                {r.label}
+              </span>
+            )}
             <span className="shrink-0 tabular-nums">
               <span className="font-medium">{formatINR(r.amountPaise)}</span>
               <span className="ml-2 text-xs text-muted-foreground">{pct(r.share, r.share < 0.1 ? 1 : 0)}</span>
@@ -173,9 +191,9 @@ function Pattern({ rows, tone }: { rows: PatternRow[]; tone: "in" | "out" }) {
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ id, title, hint, children }: { id?: string; title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <section className="flex flex-col gap-3 rounded-lg border p-4">
+    <section id={id} className="flex scroll-mt-4 flex-col gap-3 rounded-lg border p-4">
       <div>
         <h2 className="text-sm font-semibold">{title}</h2>
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
@@ -211,6 +229,8 @@ export default async function FinanceInsightsPage({ searchParams }: { searchPara
   ]);
   const facts = current.facts;
   const prev = previous.facts;
+  // Nothing in these dates: find out whether the filters match anything at all, and when.
+  const reach: Reach | null = facts.length === 0 ? await getReach(filter, scope) : null;
   const hasCompare = compareRange !== null;
   const prevDays = compareRange ? daysInclusive(compareRange.from, compareRange.to) : 1;
 
@@ -241,6 +261,12 @@ export default async function FinanceInsightsPage({ searchParams }: { searchPara
   const odd = outliers(facts);
   const open = unreconciled(facts);
 
+  /** Opens the entries behind one row of a split: this filter set to just that value, jumping to the list. */
+  const drillFor = (dim: Dimension) => (row: BreakdownRow) => {
+    const param = DRILL[dim];
+    if (!param || row.key === "∅") return null;
+    return `/finance/insights${filterQuery(filter, { inBy: inBy === "category" ? null : inBy, outBy: outBy === "category" ? null : outBy, [param]: dim === "student" ? row.label : row.key })}#entries`;
+  };
   const link = (change: Record<string, string | null>) => `/finance/insights${filterQuery(filter, { inBy: inBy === "category" ? null : inBy, outBy: outBy === "category" ? null : outBy, ...change })}`;
 
   const sortKey = one(params, "sort");
@@ -282,7 +308,27 @@ export default async function FinanceInsightsPage({ searchParams }: { searchPara
       )}
 
       {facts.length === 0 ? (
-        <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">Nothing in the ledger matches these filters.</p>
+        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center text-sm">
+          <p className="font-medium">Nothing in the ledger matches these filters.</p>
+          {reach && reach.count > 0 ? (
+            <p className="max-w-xl text-muted-foreground">
+              The dates are the problem, not the filters: {reach.count.toLocaleString("en-IN")} {reach.count === 1 ? "entry matches" : "entries match"} them, between {day(reach.first!)} and {day(reach.last!)}, but none
+              between {day(span.from)} and {day(span.to)}.{" "}
+              <Link href={`/finance/insights${filterQuery(filter, { preset: "all", from: null, to: null })}`} className="font-medium text-foreground underline">
+                Show all time
+              </Link>
+            </p>
+          ) : activeFilterCount(filter) > 0 ? (
+            <p className="max-w-xl text-muted-foreground">
+              Even across all dates, no entry matches the filters you have on. Try taking one off, or check the spelling of the words you searched for.{" "}
+              <Link href={`/finance/insights${filterQuery({ ...filter, categories: [], accountIds: [], kinds: [], courses: [], sources: [], methods: [], centerIds: [], q: "", minPaise: null, maxPaise: null })}`} className="font-medium text-foreground underline">
+                Clear the filters, keep the dates
+              </Link>
+            </p>
+          ) : (
+            <p className="max-w-xl text-muted-foreground">There are no entries in these dates.</p>
+          )}
+        </div>
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -317,7 +363,7 @@ export default async function FinanceInsightsPage({ searchParams }: { searchPara
           <div className="grid gap-6 lg:grid-cols-2">
             <Section title="Where the money came from" hint={`${formatINR(k.incomePaise)} in. Split by:`}>
               <Tabs dims={IN_DIMS} current={inBy} href={(d) => link({ inBy: d === "category" ? null : d })} />
-              <BarRows rows={incomeRows} tone="in" hasCompare={hasCompare} good="up" />
+              <BarRows rows={incomeRows} tone="in" hasCompare={hasCompare} good="up" drill={drillFor(inBy)} />
               {incomeByCategory.length > 0 && (
                 <p className="text-xs text-muted-foreground">
                   Concentration: the largest category is {pct(conc.top1)} of income and the top three are {pct(conc.top3)}.
@@ -327,7 +373,7 @@ export default async function FinanceInsightsPage({ searchParams }: { searchPara
             </Section>
             <Section title="Where it went" hint={`${formatINR(k.expensePaise)} out. Split by:`}>
               <Tabs dims={OUT_DIMS} current={outBy} href={(d) => link({ outBy: d === "category" ? null : d })} />
-              <BarRows rows={expenseRows} tone="out" hasCompare={hasCompare} good="down" />
+              <BarRows rows={expenseRows} tone="out" hasCompare={hasCompare} good="down" drill={drillFor(outBy)} />
             </Section>
           </div>
 
@@ -464,7 +510,7 @@ export default async function FinanceInsightsPage({ searchParams }: { searchPara
             </div>
           </Section>
 
-          <Section title={`The entries behind these figures (${sorted.length.toLocaleString("en-IN")})`} hint="Reversed entries and their corrections are left out here; they cancel in the totals above.">
+          <Section id="entries" title={`The entries behind these figures (${sorted.length.toLocaleString("en-IN")})`} hint="Reversed entries and their corrections are left out here; they cancel in the totals above.">
             <div className="flex flex-wrap gap-1 text-xs">
               <span className="text-muted-foreground">Sort:</span>
               {[
