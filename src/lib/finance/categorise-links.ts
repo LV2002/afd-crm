@@ -8,6 +8,7 @@ import { payFromBankLine } from "@/lib/payroll/service";
 import { resolveBankLines, type LineLink } from "./bank-ledger";
 import { cleanComment } from "./comments";
 import { splitCreditLine, type Allocation } from "./split-line";
+import { FeeGuardError } from "./fee-guards";
 import { isPeriod, type CategoryRule } from "./category-links";
 
 /**
@@ -34,7 +35,7 @@ class Refused extends Error {}
 export type LineAnswers = Record<string, string>;
 
 export const answerKey = (
-  kind: "enrolment" | "student" | "payslip" | "period" | "comment" | "split" | "gateway" | "gatewayFee",
+  kind: "enrolment" | "student" | "payslip" | "period" | "comment" | "split" | "gateway" | "gatewayFee" | "charge" | "separate",
   lineId: string,
 ) => `${kind}:${lineId}`;
 
@@ -73,6 +74,8 @@ export async function categoriseWithLinks(input: {
   centerId?: string | null;
   /** What a payment gateway's charge is filed under. */
   chargeCategory?: string;
+  /** What bank charges taken off a credit are filed under. */
+  bankChargeCategory?: string;
 }): Promise<Categorised> {
   const { lines, rule, actor, answers } = input;
   const links: Record<string, LineLink> = {};
@@ -88,7 +91,7 @@ export async function categoriseWithLinks(input: {
   }
 
   // Lines the person chose to split between several students (a gateway settlement).
-  const splits = new Map<string, { allocations: Allocation[]; gatewayAccountId: string; gatewayFeePaise: number }>();
+  const splits = new Map<string, { allocations: Allocation[]; gatewayAccountId: string; gatewayFeePaise: number; bankCharge: boolean }>();
   if (rule.link === "enrolment") {
     if (!can(actor, "payment.record") || !scopeFor(actor, "payment.record")) {
       return { ok: false, error: "Recording a student's payment needs the payment permission." };
@@ -96,12 +99,33 @@ export async function categoriseWithLinks(input: {
     const scope = scopeFor(actor, "payment.record")!;
     for (const line of lines) {
       const raw = answers[answerKey("split", line.id)];
-      if (!raw) continue;
-      const allocations = parseAllocations(raw);
-      if (!allocations || allocations.length === 0) return { ok: false, error: `Add the students for ${say(line)}.` };
-      const gatewayAccountId = (answers[answerKey("gateway", line.id)] ?? "").trim();
-      if (!gatewayAccountId) return { ok: false, error: `Choose the payment gateway account for ${say(line)}.` };
-      const feeRupees = Number((answers[answerKey("gatewayFee", line.id)] ?? "0").replace(/,/g, "")) || 0;
+      // One student whose payment reached the bank short of what they paid, because
+      // charges were taken off on the way: the student is credited what THEY paid
+      // (what arrived plus the charges) and the charges are recorded as an expense.
+      const chargeRupees = Number((answers[answerKey("charge", line.id)] ?? "").replace(/,/g, "")) || 0;
+      if (!raw && !(chargeRupees > 0)) continue;
+
+      let allocations: Allocation[] | null;
+      let gatewayAccountId: string;
+      let feePaise: number;
+      const bankCharge = !raw;
+      if (raw) {
+        allocations = parseAllocations(raw);
+        if (!allocations || allocations.length === 0) return { ok: false, error: `Add the students for ${say(line)}.` };
+        gatewayAccountId = (answers[answerKey("gateway", line.id)] ?? "").trim();
+        if (!gatewayAccountId) return { ok: false, error: `Choose the payment gateway account for ${say(line)}.` };
+        feePaise = Math.round((Number((answers[answerKey("gatewayFee", line.id)] ?? "0").replace(/,/g, "")) || 0) * 100);
+      } else {
+        if (line.direction !== "in") return { ok: false, error: `${say(line)} is money going out, so charges cannot be taken off it.` };
+        const enrolmentId = (answers[answerKey("enrolment", line.id)] ?? "").trim();
+        if (!enrolmentId) return { ok: false, error: `Choose whose fee ${say(line)} is.` };
+        gatewayAccountId = (answers[answerKey("gateway", line.id)] ?? "").trim();
+        if (!gatewayAccountId) {
+          return { ok: false, error: `Choose the clearing account for the charges on ${say(line)}. Add one under Bank & cash accounts (type: payment gateway) if there is none.` };
+        }
+        feePaise = Math.round(chargeRupees * 100);
+        allocations = [{ enrolmentId, amountPaise: line.amountPaise + feePaise }];
+      }
       const found = await db
         .select()
         .from(enrolments)
@@ -116,7 +140,7 @@ export async function categoriseWithLinks(input: {
           if (!lead || lead.assignedTo !== actor.id) return { ok: false, error: `A student for ${say(line)} is outside your access.` };
         }
       }
-      splits.set(line.id, { allocations, gatewayAccountId, gatewayFeePaise: Math.round(feeRupees * 100) });
+      splits.set(line.id, { allocations, gatewayAccountId, gatewayFeePaise: feePaise, bankCharge });
     }
   }
 
@@ -146,7 +170,10 @@ export async function categoriseWithLinks(input: {
         const [lead] = await db.select({ assignedTo: leads.assignedTo }).from(leads).where(eq(leads.id, enrolment.leadId));
         if (!lead || lead.assignedTo !== actor.id) return { ok: false, error: `${say(line)} is for a student outside your access.` };
       }
-      links[line.id] = rule.link === "refund" ? { ...links[line.id], refundEnrolmentId: id } : { ...links[line.id], enrolmentId: id };
+      links[line.id] =
+        rule.link === "refund"
+          ? { ...links[line.id], refundEnrolmentId: id }
+          : { ...links[line.id], enrolmentId: id, separatePayment: answers[answerKey("separate", line.id)] === "on" };
     }
   }
 
@@ -199,10 +226,13 @@ export async function categoriseWithLinks(input: {
             gatewayFeePaise: plan.gatewayFeePaise,
             gatewayAccountId: plan.gatewayAccountId,
             feeCategory: input.choice,
-            chargeCategory: input.chargeCategory ?? "Payment Gateway Charges",
+            chargeCategory: plan.bankCharge ? (input.bankChargeCategory ?? "Bank Charges") : (input.chargeCategory ?? "Payment Gateway Charges"),
             userId: actor.id,
+            separateOk: answers[answerKey("separate", line.id)] === "on",
           });
         } catch (error) {
+          // A fee-guard message already names the line; any other is prefixed with it.
+          if (error instanceof FeeGuardError) throw new Refused(error.message);
           throw new Refused(`${say(line)}: ${error instanceof Error ? error.message : "could not be split."}`);
         }
         split++;
@@ -223,7 +253,7 @@ export async function categoriseWithLinks(input: {
     });
     return { ok: true, done };
   } catch (error) {
-    if (error instanceof Refused) return { ok: false, error: error.message };
+    if (error instanceof Refused || error instanceof FeeGuardError) return { ok: false, error: error.message };
     throw error;
   }
 }

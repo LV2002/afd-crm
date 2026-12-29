@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 
 import type { DbExecutor } from "@/lib/db/client";
+import { guardFeeCredit } from "./fee-guards";
 import { recordPayment } from "@/lib/enrolment/record-payment";
 import { refundFromBankLine } from "@/lib/enrolment/refund-from-bank";
 import { bankMatches, bankStatementLines } from "@/lib/db/schema";
@@ -62,6 +63,8 @@ export interface LineLink {
   studentName?: string;
   /** The month the money is for, 'YYYY-MM'. */
   period?: string | null;
+  /** The person confirmed this fee is a separate payment, not one already recorded by hand. */
+  separatePayment?: boolean;
 }
 
 /**
@@ -120,6 +123,16 @@ export async function resolveBankLines(
         // the ledger entry together, so the student's profile and the books
         // agree, and the first one opens their record (the accounts-to-
         // academics gate) exactly as a payment typed in by hand would.
+        // Refused, with a reason, when it would take the student past their fee or
+        // is probably a payment already typed in. Inside this transaction, so the
+        // whole batch is undone and the message names the line.
+        await guardFeeCredit(tx, {
+          enrolmentId: link.enrolmentId,
+          amountPaise: line.amountPaise,
+          lineDate: line.occurredOn,
+          separateOk: link.separatePayment === true,
+          lineLabel: `“${line.particulars.slice(0, 40)}” on ${line.occurredOn}`,
+        });
         const paid = await recordPayment(tx, {
           enrolmentId: link.enrolmentId,
           amountPaise: line.amountPaise,

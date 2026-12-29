@@ -9339,3 +9339,15 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 
 ## Change a login email (2026-12-20)
 - Settings → Users → person → "Change login email" (admin only, same permission as password reset). Updates sign-in and profile together and undoes the first if the second fails. Audited. `lib/users/change-email.ts`, `settings/users/actions.ts`. Not done: ending existing sessions, notifying the old address, self-service change.
+
+## Finance Insights (2026-12-29)
+- Finance → Insights: filter by date range/presets, basis, centre, account, kind, category, course, entry source, payment method, words and amount; see income and expense split by many dimensions, change against the previous period/year, movers, concentration, timing, top payers and entries, runway, and a "Worth checking" panel (possible double-recorded fees, unusually large entries, bank entries not yet confirmed). `lib/finance/insights-*.ts`, `finance/insights/`. Tests: pure math, real-database reads, and the real page rendered.
+- Not done: export of a view, saved views, budgets/targets, forecasting.
+
+## Category ledger (2026-12-31)
+- Finance → Category ledger: switch between income and expense categories and see all their entries with a running total, monthly subtotals and reverse/correct actions. `lib/finance/category-ledger.ts`, `finance/categories/page.tsx`. Tests: statement arithmetic, the category list against the database, the real page rendered.
+- Not built: export; per-account/amount filters inside it (use Insights).
+
+## Fee guards and bank charges on bank lines (2026-12-30)
+- Assigning a bank credit to a student's fee: refused if it would take them over their fee (no override); refused if it looks like a payment already typed in (override: "This is a separate payment"); optional "Bank charges taken off this credit" so the student is credited what they paid and the charge is an expense. `lib/finance/fee-guards.ts`, `categorise-links.ts`, `split-line.ts`, `bank/line-details.tsx`.
+- Not done: the same over-fee check on a payment typed in on the student's page; making the clearing account automatic.

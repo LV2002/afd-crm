@@ -146,6 +146,8 @@ export async function getAccountsWithBalances(
 
 export interface LedgerFilter {
   accountId?: string;
+  /** Only entries filed under exactly this category. */
+  category?: string;
   centerId?: string;
   kind?: FinanceKind;
   /** Inclusive `YYYY-MM-DD`. */
@@ -180,6 +182,7 @@ export async function getLedgerEntries(
     let query = supabase.from("finance_transactions").select(LEDGER_COLUMNS);
 
     if (filter.accountId) query = query.eq("account_id", filter.accountId);
+    if (filter.category) query = query.eq("category", filter.category);
     if (filter.centerId) query = query.eq("center_id", filter.centerId);
     if (filter.kind) query = query.eq("kind", filter.kind);
     if (filter.after) query = query.gt("occurred_on", filter.after);

@@ -108,6 +108,15 @@ export function LineDetails({
 }) {
   const canSplit = rule?.link === "enrolment" && line.direction === "in";
   const [splitting, setSplitting] = useState(false);
+  // A fee credited to one student: who it is, and any charges taken off on the way to the bank.
+  const isFee = rule?.link === "enrolment" && line.direction === "in" && !splitting;
+  const [picked, setPicked] = useState<PayeeOption | null>(null);
+  const [charge, setCharge] = useState("");
+  const [clearing, setClearing] = useState(gateways[0]?.id ?? "");
+  const chargePaise = toPaise(charge);
+  // What the student will be recorded as having paid: what arrived plus what was taken off.
+  const credited = line.amountPaise + chargePaise;
+  const overBy = picked?.duePaise !== undefined && credited > picked.duePaise ? credited - Math.max(0, picked.duePaise) : 0;
 
   return (
     <div className="flex flex-col gap-2 border-t pt-2 first:border-t-0 first:pt-0">
@@ -120,7 +129,9 @@ export function LineDetails({
             {line.occurredOn} · {formatINR(line.amountPaise)}
           </div>
         </div>
-        {pickerKind && !splitting && <PayeePicker key={`${pickerKind}-${line.id}`} kind={pickerKind} lineId={line.id} />}
+        {pickerKind && !splitting && (
+          <PayeePicker key={`${pickerKind}-${line.id}`} kind={pickerKind} lineId={line.id} onPick={(option) => (isFee ? setPicked(option) : undefined)} />
+        )}
         {canSplit && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={splitting} onChange={(e) => setSplitting(e.target.checked)} />
@@ -141,6 +152,57 @@ export function LineDetails({
           aria-label="Comment"
         />
       </div>
+      {isFee && (
+        <div className="flex flex-col gap-2 pl-1 text-sm">
+          {overBy > 0 && (
+            <p className="rounded-md bg-red-50 p-2 text-red-900 dark:bg-red-950 dark:text-red-100">
+              {picked?.label}&apos;s fee has {formatINR(Math.max(0, picked?.duePaise ?? 0))} still due. Recording {formatINR(credited)} would take it {formatINR(overBy)} over, so this
+              will be refused. Check for a duplicate, the wrong student, or a wrong fee or discount.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              <span className="text-muted-foreground">Bank charges taken off this credit</span>
+              <input
+                name={`charge:${line.id}`}
+                value={charge}
+                onChange={(e) => setCharge(e.target.value)}
+                inputMode="decimal"
+                placeholder="₹ 0"
+                className="h-9 w-24 rounded-md border bg-background px-2 text-sm"
+                aria-label="Bank charges taken off this credit"
+              />
+            </label>
+            {chargePaise > 0 && (
+              <>
+                <label className="flex items-center gap-2">
+                  <span className="text-muted-foreground">Clearing account</span>
+                  <select
+                    name={`gateway:${line.id}`}
+                    value={clearing}
+                    onChange={(e) => setClearing(e.target.value)}
+                    className="h-9 rounded-md border bg-background px-2 text-sm"
+                  >
+                    {gateways.length === 0 && <option value="">None — add a payment gateway account under Bank &amp; cash accounts</option>}
+                    {gateways.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="text-xs text-muted-foreground">
+                  {formatINR(line.amountPaise)} arrived + {formatINR(chargePaise)} charges: the student is recorded as having paid {formatINR(credited)}.
+                </span>
+              </>
+            )}
+            <label className="flex items-center gap-2">
+              <input type="checkbox" name={`separate:${line.id}`} />
+              This is a separate payment, not one already recorded
+            </label>
+          </div>
+        </div>
+      )}
       {splitting && <SplitEditor line={line} gateways={gateways} />}
     </div>
   );

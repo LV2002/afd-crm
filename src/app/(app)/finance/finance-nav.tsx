@@ -14,12 +14,14 @@ interface Tab {
 
 const TABS: Tab[] = [
   { href: "/finance", label: "Dashboard" },
+  { href: "/finance/insights", label: "Insights" },
   { href: "/finance/collections", label: "Collections" },
   { href: "/finance/reports", label: "Monthly" },
   { href: "/finance/reports/year", label: "Yearly" },
   { href: "/finance/reports/cash-flow", label: "Cash flow" },
   { href: "/finance/transactions", label: "Transactions" },
   { href: "/finance/ledger", label: "Account ledger" },
+  { href: "/finance/categories", label: "Category ledger" },
   { href: "/finance/reconcile", label: "Reconciliation" },
   { href: "/finance/bank", label: "Bank import", needs: "record" },
   { href: "/finance/record", label: "Record entry", needs: "record" },
