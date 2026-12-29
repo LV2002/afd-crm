@@ -277,7 +277,7 @@ const resolveSchema = z.object({
 function lineAnswers(formData: FormData): Record<string, string> {
   const answers: Record<string, string> = {};
   for (const [key, value] of formData.entries()) {
-    if (/^(enrolment|student|payslip|period|comment|split|gateway|gatewayFee):/.test(key) && typeof value === "string") answers[key] = value;
+    if (/^(enrolment|student|payslip|period|comment|split|gateway|gatewayFee|charge|separate):/.test(key) && typeof value === "string") answers[key] = value;
   }
   return answers;
 }
@@ -390,9 +390,11 @@ export async function categoriseLines(
   if (!skipReason && (rule.link || rule.asksPeriod)) {
     if (!user) return { error: "You need to be signed in." };
     const answers = lineAnswers(formData);
-    const charge = (await getFinanceCategories(supabase)).expense.find((c) => c.value === "gateway_fees")?.label;
+    const expenseCategories = (await getFinanceCategories(supabase)).expense;
+    const charge = expenseCategories.find((c) => c.value === "gateway_fees")?.label;
+    const bankCharge = expenseCategories.find((c) => c.value === "bank_charges")?.label;
     const result = await categoriseWithLinks({
-      lines, direction, choice: parsed.data.choice, rule, actor: user, answers, centerId: wantedCenter, chargeCategory: charge,
+      lines, direction, choice: parsed.data.choice, rule, actor: user, answers, centerId: wantedCenter, chargeCategory: charge, bankChargeCategory: bankCharge,
     });
     if (!result.ok) return { error: result.error };
     done = result.done;
