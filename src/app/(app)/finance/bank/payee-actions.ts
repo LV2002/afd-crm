@@ -19,6 +19,8 @@ export interface PayeeOption {
   id: string;
   label: string;
   detail: string;
+  /** For a student's admission: what is still due on the fee, so a credit that exceeds it can be warned about before it is applied. */
+  duePaise?: number;
 }
 
 const LIMIT = 8;
@@ -61,14 +63,31 @@ export async function searchEnrolments(query: string): Promise<PayeeOption[]> {
     .orderBy(desc(enrolments.createdAt))
     .limit(40);
 
-  return rows
+  const visible = rows
     .filter((r) => scope === "all" || (scope === "center" && user.centerIds.includes(r.centerId)) || (scope === "own" && r.assignedTo === user.id))
-    .slice(0, LIMIT)
-    .map((r) => ({
+    .slice(0, LIMIT);
+
+  // What each has paid so far (credits less reversals and refunds), so the fee position shows
+  // beside the name and a credit that would exceed it can be flagged as soon as it is chosen.
+  const paid = new Map<string, number>();
+  if (visible.length > 0) {
+    const sums = await db.execute<{ id: string; paid: string | number }>(sql`
+      select enrolment_id as id, sum(case when direction = 'credit' then amount_paise else -amount_paise end) as paid
+      from payments
+      where enrolment_id in (${sql.join(visible.map((r) => sql`${r.id}::uuid`), sql`, `)})
+      group by enrolment_id`);
+    for (const r of sums) paid.set(r.id, Number(r.paid));
+  }
+
+  return visible.map((r) => {
+    const paidSoFar = paid.get(r.id) ?? 0;
+    return {
       id: r.id,
       label: r.name,
-      detail: `${r.course} ${r.year} · fee ${formatINR(r.net)} · ${r.phone}${r.status === "pending_payment" ? " · awaiting first payment" : ""}`,
-    }));
+      duePaise: r.net - paidSoFar,
+      detail: `${r.course} ${r.year} · fee ${formatINR(r.net)} · paid ${formatINR(paidSoFar)} · due ${formatINR(Math.max(0, r.net - paidSoFar))} · ${r.phone}${r.status === "pending_payment" ? " · awaiting first payment" : ""}`,
+    };
+  });
 }
 
 /** A student on the roster, to tag a fine or a workshop payment to. */
