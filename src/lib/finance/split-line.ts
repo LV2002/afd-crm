@@ -4,6 +4,8 @@ import type { DbExecutor } from "@/lib/db/client";
 import { recordPayment } from "@/lib/enrolment/record-payment";
 import { bankMatches, bankStatementLines, financeAccounts } from "@/lib/db/schema";
 
+import { formatINR } from "@/lib/format/currency";
+import { guardFeeCredit } from "./fee-guards";
 import { methodFromNarration } from "./category-links";
 import { postEntry, postTransfer } from "./post";
 
@@ -49,6 +51,8 @@ export async function splitCreditLine(
     /** Category the gateway's charge is filed under. */
     chargeCategory: string;
     userId: string | null;
+    /** The person confirmed these are separate payments, not ones already recorded by hand. */
+    separateOk?: boolean;
   },
 ): Promise<{ paymentIds: string[]; bankLegId: string }> {
   const { line, allocations } = input;
@@ -68,7 +72,7 @@ export async function splitCreditLine(
   }
 
   const [gateway] = await tx.select().from(financeAccounts).where(eq(financeAccounts.id, input.gatewayAccountId));
-  if (!gateway || gateway.type !== "gateway" || !gateway.isActive) throw new Error("Pick the payment gateway account.");
+  if (!gateway || gateway.type !== "gateway" || !gateway.isActive) throw new Error("Pick the payment gateway account (the clearing account for charges taken off a credit).");
   if (gateway.id === line.accountId) throw new Error("The gateway account must be different from the bank account.");
 
   const [claimed] = await tx
@@ -81,6 +85,13 @@ export async function splitCreditLine(
   const narration = line.note ? `${line.particulars} — ${line.note}` : line.particulars;
   const paymentIds: string[] = [];
   for (const a of allocations) {
+    await guardFeeCredit(tx, {
+      enrolmentId: a.enrolmentId,
+      amountPaise: a.amountPaise,
+      lineDate: line.occurredOn,
+      separateOk: input.separateOk === true,
+      lineLabel: `“${line.particulars.slice(0, 40)}” on ${line.occurredOn}`,
+    });
     const paid = await recordPayment(tx, {
       enrolmentId: a.enrolmentId,
       amountPaise: a.amountPaise,
@@ -125,7 +136,12 @@ export async function splitCreditLine(
     centerId: line.centerId,
     method: "categorised",
     matchedBy: input.userId,
-    note: `Split between ${allocations.length} student${allocations.length === 1 ? "" : "s"}`,
+    note:
+      allocations.length === 1
+        ? input.gatewayFeePaise > 0
+          ? `Fee received net of ${formatINR(input.gatewayFeePaise)} charges`
+          : "One student, through the clearing account"
+        : `Split between ${allocations.length} students`,
   });
   return { paymentIds, bankLegId: settled.in.id };
 }
