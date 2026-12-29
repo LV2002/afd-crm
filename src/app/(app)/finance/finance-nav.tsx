@@ -14,6 +14,7 @@ interface Tab {
 
 const TABS: Tab[] = [
   { href: "/finance", label: "Dashboard" },
+  { href: "/finance/insights", label: "Insights" },
   { href: "/finance/collections", label: "Collections" },
   { href: "/finance/reports", label: "Monthly" },
   { href: "/finance/reports/year", label: "Yearly" },

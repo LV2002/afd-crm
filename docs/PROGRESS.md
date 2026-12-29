@@ -9336,3 +9336,7 @@ Settings → Health showed "Failed query: select … from whatsapp_numbers" with
 ## Template value-count check (2026-12-17)
 - New broadcasts (both A/B versions) and automation "send template" steps are checked against the template's own body variables before saving, with a plain message instead of Meta's 132000 on every send. Templates with header/button variables are named as unsendable. Fails open if Meta can't be read. `lib/whatsapp/template-values.ts`, `check-template.ts`.
 - Not done: existing broadcasts/automations aren't re-checked; no re-check at send time.
+
+## Finance Insights (2026-12-29)
+- Finance → Insights: filter by date range/presets, basis, centre, account, kind, category, course, entry source, payment method, words and amount; see income and expense split by many dimensions, change against the previous period/year, movers, concentration, timing, top payers and entries, runway, and a "Worth checking" panel (possible double-recorded fees, unusually large entries, bank entries not yet confirmed). `lib/finance/insights-*.ts`, `finance/insights/`. Tests: pure math, real-database reads, and the real page rendered.
+- Not done: export of a view, saved views, budgets/targets, forecasting.

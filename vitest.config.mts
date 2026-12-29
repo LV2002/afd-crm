@@ -22,6 +22,9 @@ export default defineConfig({
       "server-only": path.resolve(__dirname, "tests/stubs/server-only.ts"),
     },
   },
+  // Next.js keeps `jsx: "preserve"` for its own compiler; a test that renders a
+  // component needs it turned into calls, which this does without touching the build.
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     environment: "node",
     /**
